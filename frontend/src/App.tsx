@@ -476,7 +476,7 @@ export default function App() {
                   connected ? 'bg-[#0C7A4B]' : 'bg-[#E84400]'
                 }`}
               />
-              {connected ? 'LIVE :8000' : 'SYNC :8000'}
+              {connected ? 'LIVE :8000' : 'EDGE GUARD ONLINE'}
             </span>
           </div>
 
@@ -552,7 +552,7 @@ export default function App() {
               {/* Top Micro-Spec Telemetry Bar */}
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E4E0D5] bg-[#FAF9F5] px-6 py-2 font-mono text-[10.5px] text-[#78756C]">
                 <div className="flex items-center gap-2">
-                  <span className="font-semibold text-[#E84400]">01 // ACOUSTIC EDGE PERIMETER</span>
+                  <span className="font-semibold text-[#E84400]">VOICE TURN FIREWALL</span>
                   <span>·</span>
                   <span>TARGET: bolna/llms/openai_llm.py#L268-L643</span>
                 </div>
@@ -579,7 +579,7 @@ export default function App() {
 
                   <div className="relative z-10 space-y-5 p-6 sm:p-8">
                     <div className="inline-flex items-center gap-2 rounded border border-[#D5D0C3] bg-[#FAF9F5] px-2.5 py-1 font-mono text-[10.5px] font-semibold uppercase tracking-[0.12em] text-[#E84400]">
-                      <span>EN-IN / HI-IN VOICE FIREWALL</span>
+                      <span>EN-IN · HI-IN STREAMING</span>
                     </div>
 
                     <h1 className="text-4xl font-medium leading-[1.03] tracking-[-0.03em] text-[#141413] sm:text-[46px]">
@@ -609,7 +609,7 @@ export default function App() {
                         }}
                         className="inline-flex items-center gap-2 rounded bg-[#141413] px-5 py-2.5 text-sm font-medium text-[#F7F6F2] transition hover:bg-[#E84400]"
                       >
-                        <span>Open Live Sandbox</span>
+                        <span>Try Live Sandbox</span>
                         <ArrowRight className="h-4 w-4" />
                       </button>
                       <button
@@ -772,7 +772,7 @@ export default function App() {
                         })}
                       </div>
                       <span className="hidden font-mono text-[10px] text-[#78756C] xl:inline">
-                        LIVE FASTAPI :8000
+                        EDGE GATEWAY · VERCEL
                       </span>
                     </div>
                   </SpotlightCard>

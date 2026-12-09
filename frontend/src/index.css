@@ -191,3 +191,16 @@ body,
   background: #f2f0e9;
   color: #141413;
 }
+
+/* Typography & Anti-Clutter Polish */
+.font-serif, h1, h2 {
+  font-family: 'Space Grotesk', -apple-system, BlinkMacSystemFont, sans-serif !important;
+  letter-spacing: -0.03em !important;
+}
+body {
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+}
+code, pre, .font-mono {
+  font-family: 'JetBrains Mono', monospace;
+  font-variant-numeric: tabular-nums;
+}
