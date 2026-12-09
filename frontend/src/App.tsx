@@ -582,12 +582,9 @@ export default function App() {
                       <span>en-IN / hi-IN transcript filter</span>
                     </div>
 
-                    <h1 className="text-4xl font-medium leading-[1.03] tracking-[-0.03em] text-[#141413] sm:text-[46px]">
-                      Keep Indian voice PII{' '}
-                      <span className="font-serif text-[52px] font-normal italic text-[#E84400]">
-                        out of
-                      </span>{' '}
-                      upstream LLMs.
+                    <h1 className="text-4xl font-semibold leading-[1.08] tracking-[-0.035em] text-[#141413] sm:text-[44px]">
+                      Inline PII &amp; prompt-injection guard for{' '}
+                      <span className="text-[#E84400]">Bolna</span> voice streams.
                     </h1>
 
                     <p className="text-[15px] leading-relaxed text-[#4A4842]">
