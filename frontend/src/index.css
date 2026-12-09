@@ -1,201 +1,47 @@
 @import "@fontsource-variable/space-grotesk";
-@import "@fontsource/ibm-plex-mono/400.css";
-@import "@fontsource/ibm-plex-mono/500.css";
-@import "@fontsource/ibm-plex-mono/600.css";
+@import "@fontsource-variable/jetbrains-mono";
 @import "tailwindcss";
 
 @theme {
   --font-sans: "Space Grotesk Variable", ui-sans-serif, system-ui, -apple-system, sans-serif;
-  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
-/* ============================================================================
-   SWISS / BRAUN INDUSTRIAL INSTRUMENT TOKENS
-   Daylight Alabaster (default) + Warm Studio Charcoal ([data-theme="dark"])
-   ============================================================================ */
 :root {
-  color-scheme: light;
-  --bg-chassis: #efeee9;
-  --bg-sheet: #faf9f6;
-  --bg-well: #e6e4dc;
-  --bg-hover: #f2f1ec;
-  --ink-1: #161614;
-  --ink-2: #52514b;
-  --ink-3: #85837a;
-  --rule: #dcdad0;
-  --rule-strong: #c4c1b5;
-  --grid-minor: rgba(22, 22, 20, 0.045);
-  --grid-major: rgba(22, 22, 20, 0.09);
-
-  --sig-orange: #e84400;
-  --sig-green: #0c7a4b;
-  --sig-amber: #b86200;
-  --sig-red: #c9241b;
-  --sig-blue: #1459b3;
-
-  --key-bg: linear-gradient(180deg, #ffffff 0%, #f1efe9 100%);
-  --key-shadow: 0 1px 0 #ffffff inset, 0 2px 0 #d4d1c5, 0 3px 6px rgba(22, 22, 20, 0.08);
-  --key-active-shadow: 0 1px 2px rgba(22, 22, 20, 0.14) inset;
-}
-
-[data-theme="dark"] {
   color-scheme: dark;
-  --bg-chassis: #131311;
-  --bg-sheet: #1a1917;
-  --bg-well: #10100e;
-  --bg-hover: #22211e;
-  --ink-1: #f0efe9;
-  --ink-2: #a3a196;
-  --ink-3: #6c6a61;
-  --rule: #2a2925;
-  --rule-strong: #3e3c36;
-  --grid-minor: rgba(240, 239, 233, 0.04);
-  --grid-major: rgba(240, 239, 233, 0.085);
-
-  --sig-orange: #ff5714;
-  --sig-green: #22c57e;
-  --sig-amber: #f09c2b;
-  --sig-red: #ef4b42;
-  --sig-blue: #5294ff;
-
-  --key-bg: linear-gradient(180deg, #252421 0%, #1d1c19 100%);
-  --key-shadow: 0 1px 0 rgba(255, 255, 255, 0.06) inset, 0 2px 0 #0b0b0a, 0 4px 8px rgba(0, 0, 0, 0.35);
-  --key-active-shadow: 0 1px 3px rgba(0, 0, 0, 0.6) inset;
 }
 
 html,
 body,
 #root {
   min-height: 100%;
-  background-color: var(--bg-chassis);
-  color: var(--ink-1);
+  background-color: #09090b;
+  color: #fafafa;
   font-family: var(--font-sans);
+  font-size: 16px;
   -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-}
-
-.sheet {
-  background-color: var(--bg-sheet);
-  border: 1px solid var(--rule);
-  border-radius: 4px;
-}
-
-.well {
-  background-color: var(--bg-well);
-  border: 1px solid var(--rule);
-  border-radius: 3px;
-}
-
-.micro-label {
-  font-family: var(--font-mono);
-  font-size: 10px;
-  font-weight: 500;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: var(--ink-3);
-}
-
-.mm-grid {
-  background-image:
-    linear-gradient(to right, var(--grid-minor) 1px, transparent 1px),
-    linear-gradient(to bottom, var(--grid-minor) 1px, transparent 1px),
-    linear-gradient(to right, var(--grid-major) 1px, transparent 1px),
-    linear-gradient(to bottom, var(--grid-major) 1px, transparent 1px);
-  background-size: 16px 16px, 16px 16px, 80px 80px, 80px 80px;
-}
-
-.hw-key {
-  background: var(--key-bg);
-  border: 1px solid var(--rule-strong);
-  border-radius: 4px;
-  box-shadow: var(--key-shadow);
-  transition: transform 70ms ease, box-shadow 70ms ease, border-color 120ms ease;
-}
-
-.hw-key:hover:not(:disabled) {
-  border-color: var(--ink-2);
-}
-
-.hw-key:active:not(:disabled) {
-  transform: translateY(1.5px);
-  box-shadow: var(--key-active-shadow);
-}
-
-.hw-key:disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
-}
-
-.keycap {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 4px;
-  border-radius: 2px;
-  border: 1px solid var(--rule-strong);
-  background: var(--bg-chassis);
-  font-family: var(--font-mono);
-  font-size: 10px;
-  font-weight: 500;
-  color: var(--ink-2);
-}
-
-.led {
-  display: inline-block;
-  width: 7px;
-  height: 7px;
-  border-radius: 9999px;
-  flex-shrink: 0;
-}
-
-.scroll-clean {
-  scrollbar-width: thin;
-  scrollbar-color: var(--rule-strong) transparent;
-}
-.scroll-clean::-webkit-scrollbar {
-  width: 5px;
-  height: 5px;
-}
-.scroll-clean::-webkit-scrollbar-thumb {
-  background: var(--rule-strong);
-  border-radius: 2px;
-}
-
-.redacted-chip {
-  display: inline-block;
-  padding: 0 5px;
-  border-radius: 2px;
-  background: var(--ink-1);
-  color: var(--bg-sheet);
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
 }
 
 [cmdk-overlay] {
   position: fixed;
   inset: 0;
   z-index: 60;
-  background: rgba(16, 16, 14, 0.5);
-  backdrop-filter: blur(2px);
+  background: rgba(9, 9, 11, 0.72);
+  backdrop-filter: blur(6px);
 }
 
 [cmdk-dialog] {
   position: fixed;
-  top: 16vh;
+  top: 18vh;
   left: 50%;
   z-index: 61;
-  width: min(540px, calc(100vw - 32px));
+  width: min(560px, calc(100vw - 32px));
   transform: translateX(-50%);
   overflow: hidden;
-  border-radius: 4px;
-  border: 1px solid var(--rule-strong);
-  background: var(--bg-sheet);
-  color: var(--ink-1);
-  box-shadow: 0 24px 48px rgba(0, 0, 0, 0.25);
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: #111113;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.75);
 }
 
 [cmdk-input] {
@@ -203,43 +49,29 @@ body,
   background: transparent;
   border: 0;
   outline: none;
-  font-family: var(--font-mono);
-  font-size: 13px;
-  color: var(--ink-1);
-}
-[cmdk-input]::placeholder {
-  color: var(--ink-3);
+  font-size: 15px;
+  color: #fafafa;
 }
 
 [cmdk-group-heading] {
-  padding: 8px 10px 4px;
-  font-family: var(--font-mono);
-  font-size: 10px;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: var(--ink-3);
+  padding: 10px 12px 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: #71717a;
 }
 
 [cmdk-item] {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 8px 10px;
-  border-radius: 3px;
+  padding: 10px 12px;
+  border-radius: 10px;
   cursor: pointer;
-  color: var(--ink-2);
-  font-size: 12.5px;
+  color: #d4d4d8;
+  font-size: 14px;
 }
 
 [cmdk-item][data-selected="true"] {
-  background: var(--bg-well);
-  color: var(--ink-1);
-}
-
-[cmdk-empty] {
-  padding: 24px;
-  text-align: center;
-  font-family: var(--font-mono);
-  font-size: 11px;
-  color: var(--ink-3);
+  background: rgba(255, 255, 255, 0.08);
+  color: #ffffff;
 }

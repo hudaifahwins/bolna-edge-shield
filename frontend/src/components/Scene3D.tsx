@@ -1,14 +1,13 @@
-import { Component, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Component, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Canvas, useFrame } from '@react-three/fiber'
-import { Html, Line, OrbitControls } from '@react-three/drei'
+import { OrbitControls } from '@react-three/drei'
 import * as THREE from 'three'
-import { BURSTS, hasWebGL, NODES, PATHS, PATH_END, pathPoint, samplePath, type FlowMode } from '../lib/topology'
+import { hasWebGL } from '../lib/topology'
 import type { EventType, NodeStats, TelemetryEvent } from '../types'
 
 interface Scene3DProps {
   statsRef: { current: NodeStats }
   lastEvent: TelemetryEvent | null
-  theme: 'light' | 'dark'
 }
 
 class WebGLBoundary extends Component<{ children: ReactNode; onError: () => void }, { hasError: boolean }> {
@@ -24,291 +23,208 @@ class WebGLBoundary extends Component<{ children: ReactNode; onError: () => void
   }
 }
 
-const PACKETS = 120
+const VERTEX_SHADER = /* glsl */ `
+  uniform float uTime;
+  uniform float uEnergy;
+  uniform float uThreat;
+  varying vec2 vUv;
+  varying float vElev;
 
-interface PacketState {
-  path: number
-  u: number
-  speed: number
-  dir: number
-  mode: FlowMode
-  stopAt: number
-  color: THREE.Color
-  ambient: boolean
-  scale: number
-}
+  void main() {
+    vUv = uv;
+    vec3 pos = position;
+    float wave1 = sin(pos.x * 2.2 + uTime * 2.8) * cos(pos.y * 2.6 - uTime * 1.9);
+    float wave2 = sin(pos.x * 5.5 - uTime * 4.5) * 0.25;
+    float spike = uThreat * sin(pos.x * 11.0 + uTime * 14.0) * 0.35;
+    float elev = (wave1 * (0.32 + uEnergy * 0.55) + wave2 * (0.2 + uEnergy * 0.4) + spike);
+    pos.z += elev;
+    vElev = elev;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);
+  }
+`
 
-function resetAmbient(p: PacketState, dark: boolean): void {
-  p.path = Math.floor(Math.random() * PATHS.length)
-  p.u = -Math.random() * 2.5
-  p.speed = 0.55 + Math.random() * 0.35
-  p.dir = 1
-  p.mode = 'pass'
-  p.stopAt = PATH_END
-  p.color.set(dark ? '#6c6a61' : '#85837a')
-  p.ambient = true
-  p.scale = 0.032
-}
+const FRAGMENT_SHADER = /* glsl */ `
+  uniform float uTime;
+  uniform float uThreat;
+  uniform float uCacheHit;
+  varying vec2 vUv;
+  varying float vElev;
 
-function WebGLScene({ lastEvent, dark }: { lastEvent: TelemetryEvent | null; dark: boolean }) {
-  const meshRef = useRef<THREE.InstancedMesh>(null)
-  const dummy = useMemo(() => new THREE.Object3D(), [])
-  const curves = useMemo(() => PATHS.map((p) => samplePath(p, 64).map((v) => new THREE.Vector3(v.x, v.y, v.z))), [])
+  void main() {
+    vec3 baseOrange = vec3(1.0, 0.30, 0.0);
+    vec3 phosphor   = vec3(0.0, 0.90, 0.46);
+    vec3 crimson    = vec3(1.0, 0.16, 0.29);
+
+    vec3 sig = mix(baseOrange, phosphor, uCacheHit);
+    sig = mix(sig, crimson, uThreat);
+
+    float gridX = smoothstep(0.95, 1.0, abs(sin(vUv.x * 48.0)));
+    float gridY = smoothstep(0.95, 1.0, abs(sin(vUv.y * 24.0)));
+    float grid = max(gridX, gridY);
+
+    float crest = smoothstep(0.05, 0.65, abs(vElev));
+    vec3 col = mix(vec3(0.06, 0.06, 0.07), sig, 0.28 + crest * 0.65 + grid * 0.35);
+    float vignette = smoothstep(0.0, 0.18, vUv.x) * smoothstep(1.0, 0.82, vUv.x)
+                   * smoothstep(0.0, 0.18, vUv.y) * smoothstep(1.0, 0.82, vUv.y);
+    gl_FragColor = vec4(col * (0.45 + 0.55 * vignette), 1.0);
+  }
+`
+
+function SynthShaderField({ lastEvent }: { lastEvent: TelemetryEvent | null }) {
+  const matRef = useRef<THREE.ShaderMaterial>(null)
+  const uniforms = useMemo(
+    () => ({
+      uTime: { value: 0 },
+      uEnergy: { value: 0.25 },
+      uThreat: { value: 0 },
+      uCacheHit: { value: 0 },
+    }),
+    [],
+  )
+
   const lastId = useRef<string | null>(null)
-  const cursor = useRef(0)
-
-  const packets = useMemo<PacketState[]>(() => {
-    return Array.from({ length: PACKETS }, () => {
-      const p: PacketState = { path: 0, u: 0, speed: 0.6, dir: 1, mode: 'pass', stopAt: PATH_END, color: new THREE.Color('#85837a'), ambient: true, scale: 0.032 }
-      resetAmbient(p, dark)
-      p.u = Math.random() * PATH_END
-      return p
-    })
-  }, [dark])
+  const energyRef = useRef(0.25)
+  const threatRef = useRef(0)
+  const cacheRef = useRef(0)
 
   if (lastEvent && lastEvent.event_id !== lastId.current) {
     lastId.current = lastEvent.event_id
-    const spec = BURSTS[lastEvent.event_type]
-    const base = Math.floor(Math.random() * PATHS.length)
-    for (let i = 0; i < spec.count; i++) {
-      const p = packets[cursor.current]
-      cursor.current = (cursor.current + 1) % PACKETS
-      p.path = spec.mode === 'pass' || spec.mode === 'redact' ? (base + i) % PATHS.length : base
-      p.u = -i * 0.05
-      p.speed = spec.speed
-      p.dir = 1
-      p.mode = spec.mode
-      p.stopAt = spec.stopAt
-      p.color.set(spec.color)
-      p.ambient = false
-      p.scale = 0.06
-    }
+    energyRef.current = 1.0
+    threatRef.current =
+      lastEvent.event_type === 'blocked_injection' || lastEvent.event_type === 'rate_limited' ? 1.0 : 0.0
+    cacheRef.current = lastEvent.event_type === 'cache_hit' ? 1.0 : 0.0
   }
 
   useFrame((_, delta) => {
-    const mesh = meshRef.current
-    if (!mesh) return
     const dt = Math.min(delta, 0.05)
-    for (let i = 0; i < PACKETS; i++) {
-      const p = packets[i]
-      p.u += p.speed * p.dir * dt
-      if (p.mode === 'block' && p.u >= p.stopAt) resetAmbient(p, dark)
-      else if (p.mode === 'bounce' && p.dir === 1 && p.u >= p.stopAt) p.dir = -1
-      else if (p.mode === 'bounce' && p.dir === -1 && p.u <= 0) resetAmbient(p, dark)
-      else if (p.u >= PATH_END) resetAmbient(p, dark)
-      if (p.mode === 'redact' && p.u >= 2) p.color.set('#b86200')
-
-      const pos = pathPoint(PATHS[p.path], Math.max(0, p.u))
-      dummy.position.set(pos.x, pos.y, pos.z)
-      dummy.scale.setScalar(p.u >= 0 ? p.scale : 0)
-      dummy.updateMatrix()
-      mesh.setMatrixAt(i, dummy.matrix)
-      mesh.setColorAt(i, p.color)
-    }
-    mesh.instanceMatrix.needsUpdate = true
-    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true
+    uniforms.uTime.value += dt
+    energyRef.current = THREE.MathUtils.lerp(energyRef.current, 0.22, dt * 2.2)
+    threatRef.current = THREE.MathUtils.lerp(threatRef.current, 0.0, dt * 1.8)
+    cacheRef.current = THREE.MathUtils.lerp(cacheRef.current, 0.0, dt * 1.8)
+    uniforms.uEnergy.value = energyRef.current
+    uniforms.uThreat.value = threatRef.current
+    uniforms.uCacheHit.value = cacheRef.current
   })
 
   return (
     <>
-      <color attach="background" args={[dark ? '#1a1917' : '#faf9f6']} />
-      <ambientLight intensity={0.7} />
-      <gridHelper args={[16, 32, dark ? '#2a2925' : '#c4c1b5', dark ? '#22211e' : '#e6e4dc']} position={[0, -2.2, 0]} />
-      {curves.map((pts, idx) => (
-        <Line key={idx} points={pts} color={dark ? '#3e3c36' : '#c4c1b5'} lineWidth={1.25} />
-      ))}
-      {NODES.map((n, idx) => (
-        <group key={n.id} position={[n.pos.x, n.pos.y, n.pos.z]}>
-          <mesh>
-            <boxGeometry args={[n.radius * 0.85, n.radius * 0.85, n.radius * 0.85]} />
-            <meshStandardMaterial color={idx === 2 ? '#e84400' : dark ? '#a3a196' : '#161614'} wireframe />
-          </mesh>
-          <Html center position={[0, -n.radius - 0.35, 0]} style={{ pointerEvents: 'none' }}>
-            <div className="whitespace-nowrap font-mono text-[9px] font-medium tracking-wider" style={{ color: dark ? '#a3a196' : '#52514b' }}>
-              {n.label}
-            </div>
-          </Html>
-        </group>
-      ))}
-      <instancedMesh ref={meshRef} args={[undefined, undefined, PACKETS]} frustumCulled={false}>
-        <sphereGeometry args={[1, 8, 8]} />
-        <meshBasicMaterial toneMapped={false} />
-      </instancedMesh>
-      <OrbitControls enablePan={false} minDistance={6} maxDistance={16} />
+      <color attach="background" args={['#070708']} />
+      <mesh rotation={[-0.78, 0, 0]} position={[0, -0.1, 0]}>
+        <planeGeometry args={[10.5, 5.2, 64, 32]} />
+        <shaderMaterial
+          ref={matRef}
+          vertexShader={VERTEX_SHADER}
+          fragmentShader={FRAGMENT_SHADER}
+          uniforms={uniforms}
+          wireframe
+        />
+      </mesh>
+      <OrbitControls enablePan={false} enableZoom={false} autoRotate autoRotateSpeed={0.35} />
     </>
   )
 }
 
-interface StageBlock {
-  idx: number
-  code: string
-  title: string
-  sub: string
-  metric: (s: NodeStats) => string
-  activeOn: EventType[]
+function SynthFallbackCanvas({ lastEvent }: { lastEvent: TelemetryEvent | null }) {
+  const ref = useRef<HTMLCanvasElement>(null)
+  const eventRef = useRef<TelemetryEvent | null>(lastEvent)
+  eventRef.current = lastEvent
+
+  useEffect(() => {
+    const canvas = ref.current
+    if (!canvas) return
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return
+    let raf = 0
+    let t = 0
+    const render = () => {
+      raf = requestAnimationFrame(render)
+      t += 0.03
+      const w = canvas.clientWidth || 640
+      const h = canvas.clientHeight || 220
+      if (canvas.width !== w) canvas.width = w
+      if (canvas.height !== h) canvas.height = h
+      ctx.clearRect(0, 0, w, h)
+
+      const ev = eventRef.current?.event_type
+      const col =
+        ev === 'cache_hit'
+          ? '#00E676'
+          : ev === 'blocked_injection' || ev === 'rate_limited'
+            ? '#FF2A4B'
+            : '#FF4D00'
+
+      for (let row = 0; row < 12; row++) {
+        ctx.beginPath()
+        ctx.strokeStyle = row === 6 ? col : 'rgba(255,255,255,0.12)'
+        ctx.lineWidth = row === 6 ? 1.8 : 1
+        for (let x = 0; x <= w; x += 6) {
+          const nx = x / w
+          const y =
+            h * 0.5 +
+            (row - 6) * 11 +
+            Math.sin(nx * 10 + t * 2 + row * 0.4) * 10 +
+            Math.cos(nx * 24 - t * 3) * 4
+          if (x === 0) ctx.moveTo(x, y)
+          else ctx.lineTo(x, y)
+        }
+        ctx.stroke()
+      }
+    }
+    raf = requestAnimationFrame(render)
+    return () => cancelAnimationFrame(raf)
+  }, [])
+
+  return <canvas ref={ref} className="block h-full w-full" />
 }
 
-const STAGES: StageBlock[] = [
-  { idx: 0, code: '01', title: 'VOICE INGRESS', sub: 'BOLNA ASR · EN/HI', metric: (s) => `${s.total} TURNS`, activeOn: ['turn_ok', 'cache_hit', 'blocked_injection', 'pii_redacted', 'rate_limited'] },
-  { idx: 1, code: '02', title: 'TOKEN BUCKET', sub: 'PER-TENANT 429', metric: (s) => `${s.limited} 429s`, activeOn: ['rate_limited'] },
-  { idx: 2, code: '03', title: 'PII + FIREWALL', sub: 'AADHAAR · PAN · UPI', metric: (s) => `${s.blocked} BLK / ${s.pii} PII`, activeOn: ['blocked_injection', 'pii_redacted'] },
-  { idx: 3, code: '04', title: 'SEMANTIC CACHE', sub: 'JACCARD <15ms', metric: (s) => `${s.cached} HITS`, activeOn: ['cache_hit'] },
-  { idx: 4, code: '05', title: 'LLM UPSTREAM', sub: 'ASYNC SSE POOL', metric: () => '3 REPLICAS', activeOn: ['turn_ok', 'pii_redacted'] },
+const STAGE_LABELS: { code: string; name: string; key: keyof NodeStats }[] = [
+  { code: '01', name: 'ASR IN', key: 'total' },
+  { code: '02', name: 'BUCKET', key: 'limited' },
+  { code: '03', name: 'PII/GUARD', key: 'blocked' },
+  { code: '04', name: 'CACHE', key: 'cached' },
 ]
 
-export function Scene3D({ statsRef, lastEvent, theme }: Scene3DProps) {
+export function Scene3D({ statsRef, lastEvent }: Scene3DProps) {
   const webglOk = useMemo(() => hasWebGL(), [])
-  const [view, setView] = useState<'schematic' | 'webgl'>('schematic')
+  const [fallback, setFallback] = useState(!webglOk)
+  const evType: EventType | null = lastEvent?.event_type ?? null
   const stats = statsRef.current
-  const evType = lastEvent?.event_type ?? null
-  const dark = theme === 'dark'
-
-  const stopIdx =
-    evType === 'rate_limited'
-      ? 1
-      : evType === 'blocked_injection'
-        ? 2
-        : evType === 'cache_hit'
-          ? 3
-          : 4
-
-  const sigColor =
-    evType === 'cache_hit'
-      ? 'var(--sig-green)'
-      : evType === 'blocked_injection'
-        ? 'var(--sig-red)'
-        : evType === 'rate_limited'
-          ? 'var(--sig-orange)'
-          : evType === 'pii_redacted'
-            ? 'var(--sig-amber)'
-            : 'var(--ink-1)'
 
   return (
-    <div className="sheet flex h-full flex-col overflow-hidden">
+    <div className="op-panel flex h-full flex-col overflow-hidden">
       <div className="flex items-center justify-between border-b border-[var(--rule)] px-3.5 py-2">
         <div className="flex items-center gap-2">
-          <span className="led" style={{ background: sigColor }} />
-          <span className="micro-label !text-[var(--ink-1)]">Signal-Routing Bus Schematic</span>
-          {lastEvent && (
-            <span className="well px-1.5 py-0.5 font-mono text-[10px] text-[var(--ink-2)]">
-              {lastEvent.event_type.toUpperCase()} · {lastEvent.latency_ms.toFixed(2)} ms
-            </span>
-          )}
+          <span
+            className="led"
+            style={{
+              background:
+                evType === 'cache_hit'
+                  ? 'var(--sig-green)'
+                  : evType === 'blocked_injection' || evType === 'rate_limited'
+                    ? 'var(--sig-red)'
+                    : 'var(--sig-orange)',
+            }}
+          />
+          <span className="op-label !text-[var(--ink-1)]">OP-1 // GLSL Acoustic Field Shader</span>
         </div>
-        <div className="well flex items-center gap-0.5 p-0.5 font-mono text-[10px]">
-          <button
-            type="button"
-            onClick={() => setView('schematic')}
-            className={`rounded-sm px-2 py-0.5 transition ${view === 'schematic' ? 'bg-[var(--bg-sheet)] font-semibold text-[var(--ink-1)] shadow-xs' : 'text-[var(--ink-3)] hover:text-[var(--ink-1)]'}`}
-          >
-            SCHEMATIC
-          </button>
-          <button
-            type="button"
-            disabled={!webglOk}
-            title={webglOk ? 'Interactive Three.js InstancedMesh view' : 'WebGL disabled in headless browser'}
-            onClick={() => setView('webgl')}
-            className={`rounded-sm px-2 py-0.5 transition ${view === 'webgl' ? 'bg-[var(--bg-sheet)] font-semibold text-[var(--ink-1)] shadow-xs' : 'text-[var(--ink-3)] hover:text-[var(--ink-1)]'} disabled:cursor-not-allowed disabled:opacity-40`}
-          >
-            3D MESH
-          </button>
+        <div className="flex items-center gap-3 font-mono text-[10px] text-[var(--ink-3)]">
+          {STAGE_LABELS.map((s) => (
+            <span key={s.code} className="tabular-nums">
+              {s.code}:{s.name} <strong className="text-[var(--ink-1)]">{stats[s.key]}</strong>
+            </span>
+          ))}
         </div>
       </div>
 
-      <div className="mm-grid relative flex-1 min-h-[195px]">
-        {view === 'webgl' && webglOk ? (
-          <WebGLBoundary onError={() => setView('schematic')}>
-            <Canvas camera={{ position: [0, 2.2, 10.5], fov: 44 }} dpr={[1, 2]}>
-              <WebGLScene lastEvent={lastEvent} dark={dark} />
+      <div className="swiss-grid relative flex-1 min-h-[195px] bg-[#070708]">
+        {!fallback ? (
+          <WebGLBoundary onError={() => setFallback(true)}>
+            <Canvas camera={{ position: [0, 0.2, 5.2], fov: 46 }} dpr={[1, 1.5]}>
+              <SynthShaderField lastEvent={lastEvent} />
             </Canvas>
           </WebGLBoundary>
         ) : (
-          <div className="flex h-full flex-col justify-between p-4">
-            {/* Orthogonal PCB Signal Bus */}
-            <svg viewBox="0 0 920 155" className="my-auto w-full overflow-visible">
-              {/* Main forward trace */}
-              <line x1="85" y1="62" x2="835" y2="62" stroke="var(--rule-strong)" strokeWidth="2" />
-              {/* Active travel trace up to stopIdx */}
-              <line
-                x1="85"
-                y1="62"
-                x2={85 + stopIdx * 185}
-                y2="62"
-                stroke={sigColor}
-                strokeWidth="2.5"
-              />
-
-              {/* Cache-hit short-circuit return bus */}
-              <path
-                d="M 640 100 L 640 138 L 85 138 L 85 100"
-                fill="none"
-                stroke={evType === 'cache_hit' ? 'var(--sig-green)' : 'var(--rule)'}
-                strokeWidth={evType === 'cache_hit' ? 2 : 1}
-                strokeDasharray="4 4"
-              />
-              <text x="362" y="133" textAnchor="middle" fill={evType === 'cache_hit' ? 'var(--sig-green)' : 'var(--ink-3)'} fontSize="9.5" fontFamily="IBM Plex Mono, monospace">
-                CACHE SHORT-CIRCUIT RETURN BUS (&lt;15 ms · 0 UPSTREAM CALLS)
-              </text>
-
-              {STAGES.map((st, i) => {
-                const x = 10 + i * 185
-                const reached = i <= stopIdx
-                const isTerminal =
-                  (evType === 'rate_limited' && i === 1) ||
-                  (evType === 'blocked_injection' && i === 2) ||
-                  (evType === 'cache_hit' && i === 3) ||
-                  (evType === 'pii_redacted' && i === 2)
-
-                const stroke = isTerminal ? sigColor : reached ? 'var(--ink-2)' : 'var(--rule)'
-                return (
-                  <g key={st.code} transform={`translate(${x}, 18)`} opacity={reached ? 1 : 0.45}>
-                    <rect
-                      width="156"
-                      height="86"
-                      rx="3"
-                      fill="var(--bg-sheet)"
-                      stroke={stroke}
-                      strokeWidth={isTerminal ? 1.75 : 1}
-                    />
-                    <line x1="0" y1="22" x2="156" y2="22" stroke="var(--rule)" strokeWidth="1" />
-                    <text x="10" y="15" fill="var(--ink-3)" fontSize="9.5" fontFamily="IBM Plex Mono, monospace">
-                      {st.code}
-                    </text>
-                    <circle
-                      cx="143"
-                      cy="11"
-                      r="3.2"
-                      fill={isTerminal ? sigColor : reached ? 'var(--ink-2)' : 'var(--rule-strong)'}
-                    />
-                    <text x="10" y="40" fill="var(--ink-1)" fontSize="11" fontWeight="600" fontFamily="Space Grotesk Variable, sans-serif">
-                      {st.title}
-                    </text>
-                    <text x="10" y="54" fill="var(--ink-3)" fontSize="8.8" fontFamily="IBM Plex Mono, monospace">
-                      {st.sub}
-                    </text>
-                    <text x="10" y="75" fill={isTerminal ? sigColor : 'var(--ink-2)'} fontSize="10.5" fontWeight="600" fontFamily="IBM Plex Mono, monospace">
-                      {st.metric(stats)}
-                    </text>
-                  </g>
-                )
-              })}
-            </svg>
-
-            <div className="flex items-center justify-between border-t border-[var(--rule)] pt-2 font-mono text-[10px] text-[var(--ink-2)]">
-              <span>
-                {evType === 'cache_hit'
-                  ? 'BUS STATUS: SHORT-CIRCUITED AT STAGE 04 (SEMANTIC CACHE HIT)'
-                  : evType === 'blocked_injection'
-                    ? 'BUS STATUS: TERMINATED AT STAGE 03 (INJECTION FIREWALL)'
-                    : evType === 'rate_limited'
-                      ? 'BUS STATUS: THROTTLED AT STAGE 02 (TOKEN BUCKET 429)'
-                      : evType === 'pii_redacted'
-                        ? 'BUS STATUS: MASKED AT STAGE 03 (PII ENTITIES STRIPPED)'
-                        : 'BUS STATUS: STANDBY — PRESS KEYS 1–5 TO TRIGGER SIGNAL'}
-              </span>
-              <span className="text-[var(--ink-3)]">UNIT-01 // AP-SOUTH-1</span>
-            </div>
-          </div>
+          <SynthFallbackCanvas lastEvent={lastEvent} />
         )}
       </div>
     </div>
