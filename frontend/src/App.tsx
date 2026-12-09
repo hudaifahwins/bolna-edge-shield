@@ -945,7 +945,6 @@ function Compare({
         <div className="bes-cmp-stage" data-reveal="">
           <div className="bes-cmp-pane bes-cmp-before">
             <div className="bes-cmp-pane-in">
-              <span className="bes-cmp-eyebrow">Unfiltered ASR ingress</span>
               <p className="bes-cmp-code">{rawText}</p>
               <div className="bes-cmp-foot">
                 <span>bolna/llms/openai_llm.py</span>
@@ -957,9 +956,6 @@ function Compare({
           <div className="bes-cmp-after" style={{ clipPath: `inset(0 0 0 ${pos}%)` }}>
             <div className="bes-cmp-pane bes-cmp-shielded">
               <div className="bes-cmp-pane-in">
-                <span className="bes-cmp-eyebrow bes-cmp-eyebrow-ok">
-                  Shielded egress · {statusLabel}
-                </span>
                 <p className="bes-cmp-code">
                   {resp?.security.blocked
                     ? "[HTTP 403 BLOCKED_INJECTION — UPSTREAM EGRESS ABORTED]"
@@ -980,7 +976,7 @@ function Compare({
           </div>
 
           <span className="bes-cmp-tag bes-cmp-tag-l">Raw ASR</span>
-          <span className="bes-cmp-tag bes-cmp-tag-r">Shielded</span>
+          <span className="bes-cmp-tag bes-cmp-tag-r">Shielded · {statusLabel}</span>
 
           <input
             className="bes-cmp-range"

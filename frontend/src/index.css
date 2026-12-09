@@ -284,7 +284,7 @@ html, body, #root { margin: 0; padding: 0; min-height: 100%; }
 .bes-stats { padding: 16px 0 24px; }
 .bes-stats-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
 .bes-stats-row div { padding: 26px; border-radius: 24px; background: var(--bes-surface); border: 1px solid var(--bes-line); }
-.bes-stats-row dt { font: 650 clamp(2rem, 3.6vw, 3rem)/1 var(--bes-sans); letter-spacing: -0.05em; font-variant-numeric: tabular-nums; }
+.bes-stats-row dt { font: 650 clamp(1.6rem, 2.6vw, 2.45rem)/1 var(--bes-sans); letter-spacing: -0.045em; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .bes-stats-row dd { margin-top: 10px; font: 400 0.9rem/1.4 var(--bes-sans); color: var(--bes-mute); }
 
 /* before / after scrubber */
@@ -293,8 +293,8 @@ html, body, #root { margin: 0; padding: 0; min-height: 100%; }
 .bes-cmp-lab { font: 600 0.8125rem/1.2 var(--bes-sans); color: var(--bes-mute); }
 .bes-pills { display: inline-flex; flex-wrap: wrap; gap: 4px; padding: 5px; border-radius: 26px; }
 .bes-pills button {
-  display: inline-flex; align-items: center; height: 38px; padding: 0 15px; border-radius: 9999px;
-  font: 500 0.875rem/1 var(--bes-sans); color: var(--bes-ink); transition: background-color var(--dur-2) var(--ease-out);
+  display: inline-flex; align-items: center; height: 34px; padding: 0 12px; border-radius: 9999px; white-space: nowrap;
+  font: 500 0.8125rem/1 var(--bes-sans); color: var(--bes-ink); transition: background-color var(--dur-2) var(--ease-out);
 }
 .bes-pills button:hover { background: var(--bes-surface-hi); }
 .bes-pills button[aria-pressed="true"] { background: var(--bes-pill-active-bg); box-shadow: 0 4px 14px -6px rgba(0, 0, 0, 0.35); }
@@ -302,19 +302,19 @@ html, body, #root { margin: 0; padding: 0; min-height: 100%; }
   position: relative; width: 100%; min-height: 360px; border-radius: 32px; overflow: hidden; isolation: isolate;
   border: 1px solid var(--bes-line); box-shadow: 0 40px 80px -36px rgba(0, 0, 0, 0.55);
 }
-.bes-cmp-pane { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: center; padding: 56px 36px 36px; }
+.bes-cmp-pane { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: flex-start; padding: 72px 32px 28px; }
 .bes-cmp-before { background: #181417; }
 .bes[data-theme="light"] .bes-cmp-before { background: #ede7e1; }
 .bes-cmp-after { position: absolute; inset: 0; }
 .bes-cmp-shielded { background: #111816; }
 .bes[data-theme="light"] .bes-cmp-shielded { background: #eef4f1; }
-.bes-cmp-pane-in { display: flex; flex-direction: column; gap: 18px; }
+.bes-cmp-pane-in { display: flex; flex-direction: column; gap: 18px; height: 100%; }
 .bes-cmp-eyebrow { font: 600 0.78rem/1 var(--bes-mono); color: #fb7185; letter-spacing: 0.02em; text-transform: uppercase; }
 .bes-cmp-eyebrow-ok { color: #34d399; }
 .bes[data-theme="light"] .bes-cmp-eyebrow { color: #be123c; }
 .bes[data-theme="light"] .bes-cmp-eyebrow-ok { color: #047857; }
 .bes-cmp-code { font: 400 clamp(1.05rem, 1.5vw, 1.25rem)/1.65 var(--bes-mono); color: var(--bes-ink); }
-.bes-cmp-foot { display: flex; justify-content: space-between; gap: 12px; padding-top: 16px; border-top: 1px solid var(--bes-line); font: 400 0.8rem/1.2 var(--bes-mono); color: var(--bes-mute); }
+.bes-cmp-foot { margin-top: auto; display: flex; justify-content: space-between; gap: 12px; padding-top: 16px; border-top: 1px solid var(--bes-line); font: 400 0.78rem/1.2 var(--bes-mono); color: var(--bes-mute); }
 .bes-cmp-tag {
   position: absolute; top: 16px; z-index: 3; display: inline-flex; align-items: center; height: 28px; padding: 0 12px;
   border-radius: 9999px; background: rgba(12, 12, 16, 0.78); color: #fff; font: 600 0.75rem/1 var(--bes-sans); pointer-events: none;
@@ -324,7 +324,7 @@ html, body, #root { margin: 0; padding: 0; min-height: 100%; }
 .bes-cmp-range { position: absolute; inset: 0; z-index: 5; width: 100%; height: 100%; opacity: 0; cursor: ew-resize; touch-action: pan-y; }
 .bes-cmp-line { position: absolute; top: 0; bottom: 0; z-index: 4; width: 2px; margin-left: -1px; background: rgba(255, 255, 255, 0.75); pointer-events: none; }
 .bes-cmp-knob {
-  position: absolute; left: 50%; top: 50%; display: flex; align-items: center; justify-content: center;
+  position: absolute; left: 50%; top: 72%; display: flex; align-items: center; justify-content: center;
   width: 52px; height: 52px; margin: -26px 0 0 -26px; border-radius: 50%; color: var(--bes-ink);
 }
 
