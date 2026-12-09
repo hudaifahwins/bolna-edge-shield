@@ -1,289 +1,316 @@
-import React, { Component, useMemo, useRef } from 'react'
+import { Component, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Canvas, useFrame } from '@react-three/fiber'
-import { Line, OrbitControls, Float, Text } from '@react-three/drei'
+import { Html, Line, OrbitControls } from '@react-three/drei'
 import * as THREE from 'three'
-import type { EventType } from '../types'
+import { BURSTS, hasWebGL, NODES, PATHS, PATH_END, pathPoint, samplePath, type FlowMode } from '../lib/topology'
+import type { EventType, NodeStats, TelemetryEvent } from '../types'
 
 interface Scene3DProps {
-  lastEventType: EventType | null
-  pulseKey: number
+  statsRef: { current: NodeStats }
+  lastEvent: TelemetryEvent | null
+  theme: 'light' | 'dark'
 }
 
-interface ErrorBoundaryState {
-  hasError: boolean
-}
-
-class CanvasErrorBoundary extends Component<
-  { children: React.ReactNode },
-  ErrorBoundaryState
-> {
-  state: ErrorBoundaryState = { hasError: false }
-
-  static getDerivedStateFromError(): ErrorBoundaryState {
+class WebGLBoundary extends Component<{ children: ReactNode; onError: () => void }, { hasError: boolean }> {
+  state = { hasError: false }
+  static getDerivedStateFromError(): { hasError: boolean } {
     return { hasError: true }
   }
-
-  render() {
-    if (this.state.hasError) {
-      return (
-        <div className="flex h-full w-full items-center justify-center rounded-xl border border-white/10 bg-[#0d0d10] p-6 text-center">
-          <div>
-            <p className="font-mono text-xs uppercase tracking-widest text-zinc-400">
-              WebGL Topology Fallback
-            </p>
-            <p className="mt-1 text-sm text-zinc-500">
-              3D Neural Pipeline is active in headless fallback mode.
-            </p>
-          </div>
-        </div>
-      )
-    }
-    return this.props.children
+  componentDidCatch(): void {
+    this.props.onError()
+  }
+  render(): ReactNode {
+    return this.state.hasError ? null : this.props.children
   }
 }
 
-const PACKET_COUNT = 72
+const PACKETS = 120
 
-const CLIENT_POS = new THREE.Vector3(-4.2, 0, 0)
-const SHIELD_POS = new THREE.Vector3(0, 0, 0)
-const INFERENCE_NODES = [
-  new THREE.Vector3(4.2, 1.6, -1.0),
-  new THREE.Vector3(4.2, 0.0, 0.9),
-  new THREE.Vector3(4.2, -1.6, -0.6),
-]
-
-function buildCurves(): THREE.CatmullRomCurve3[] {
-  return INFERENCE_NODES.map((target, idx) => {
-    const midY = idx === 0 ? 0.9 : idx === 2 ? -0.9 : 0.15
-    return new THREE.CatmullRomCurve3([
-      CLIENT_POS.clone(),
-      new THREE.Vector3(-2.1, midY * 0.4, 0.4),
-      SHIELD_POS.clone(),
-      new THREE.Vector3(2.1, midY * 0.8, target.z * 0.5),
-      target.clone(),
-    ])
-  })
+interface PacketState {
+  path: number
+  u: number
+  speed: number
+  dir: number
+  mode: FlowMode
+  stopAt: number
+  color: THREE.Color
+  ambient: boolean
+  scale: number
 }
 
-function InstancedPackets({
-  curves,
-  lastEventType,
-}: {
-  curves: THREE.CatmullRomCurve3[]
-  lastEventType: EventType | null
-}) {
+function resetAmbient(p: PacketState, dark: boolean): void {
+  p.path = Math.floor(Math.random() * PATHS.length)
+  p.u = -Math.random() * 2.5
+  p.speed = 0.55 + Math.random() * 0.35
+  p.dir = 1
+  p.mode = 'pass'
+  p.stopAt = PATH_END
+  p.color.set(dark ? '#6c6a61' : '#85837a')
+  p.ambient = true
+  p.scale = 0.032
+}
+
+function WebGLScene({ lastEvent, dark }: { lastEvent: TelemetryEvent | null; dark: boolean }) {
   const meshRef = useRef<THREE.InstancedMesh>(null)
   const dummy = useMemo(() => new THREE.Object3D(), [])
-  const color = useMemo(() => new THREE.Color(), [])
+  const curves = useMemo(() => PATHS.map((p) => samplePath(p, 64).map((v) => new THREE.Vector3(v.x, v.y, v.z))), [])
+  const lastId = useRef<string | null>(null)
+  const cursor = useRef(0)
 
-  const packetMeta = useMemo(
-    () =>
-      Array.from({ length: PACKET_COUNT }, (_, i) => ({
-        curveIdx: i % curves.length,
-        offset: (i / PACKET_COUNT) * 1.0,
-        speed: 0.22 + (i % 5) * 0.035,
-        scale: 0.075 + (i % 3) * 0.015,
-      })),
-    [curves.length],
-  )
+  const packets = useMemo<PacketState[]>(() => {
+    return Array.from({ length: PACKETS }, () => {
+      const p: PacketState = { path: 0, u: 0, speed: 0.6, dir: 1, mode: 'pass', stopAt: PATH_END, color: new THREE.Color('#85837a'), ambient: true, scale: 0.032 }
+      resetAmbient(p, dark)
+      p.u = Math.random() * PATH_END
+      return p
+    })
+  }, [dark])
 
-  useFrame(({ clock }) => {
+  if (lastEvent && lastEvent.event_id !== lastId.current) {
+    lastId.current = lastEvent.event_id
+    const spec = BURSTS[lastEvent.event_type]
+    const base = Math.floor(Math.random() * PATHS.length)
+    for (let i = 0; i < spec.count; i++) {
+      const p = packets[cursor.current]
+      cursor.current = (cursor.current + 1) % PACKETS
+      p.path = spec.mode === 'pass' || spec.mode === 'redact' ? (base + i) % PATHS.length : base
+      p.u = -i * 0.05
+      p.speed = spec.speed
+      p.dir = 1
+      p.mode = spec.mode
+      p.stopAt = spec.stopAt
+      p.color.set(spec.color)
+      p.ambient = false
+      p.scale = 0.06
+    }
+  }
+
+  useFrame((_, delta) => {
     const mesh = meshRef.current
     if (!mesh) return
-    const elapsed = clock.getElapsedTime()
+    const dt = Math.min(delta, 0.05)
+    for (let i = 0; i < PACKETS; i++) {
+      const p = packets[i]
+      p.u += p.speed * p.dir * dt
+      if (p.mode === 'block' && p.u >= p.stopAt) resetAmbient(p, dark)
+      else if (p.mode === 'bounce' && p.dir === 1 && p.u >= p.stopAt) p.dir = -1
+      else if (p.mode === 'bounce' && p.dir === -1 && p.u <= 0) resetAmbient(p, dark)
+      else if (p.u >= PATH_END) resetAmbient(p, dark)
+      if (p.mode === 'redact' && p.u >= 2) p.color.set('#b86200')
 
-    for (let i = 0; i < PACKET_COUNT; i++) {
-      const p = packetMeta[i]
-      const t = (elapsed * p.speed + p.offset) % 1.0
-      const isAlert =
-        lastEventType === 'blocked_injection' || lastEventType === 'rate_limited'
-      const isCache = lastEventType === 'cache_hit'
-      const isPii = lastEventType === 'pii_redacted'
-
-      // Blocked/cached packets short-circuit at the Shield node (t <= 0.5)
-      const effectiveT = isAlert && i % 2 === 0 ? Math.min(t, 0.49) : t
-      const pos = curves[p.curveIdx].getPointAt(effectiveT)
-      dummy.position.copy(pos)
-      const pulse = 1 + Math.sin(elapsed * 6 + i) * 0.2
-      dummy.scale.setScalar(p.scale * pulse)
+      const pos = pathPoint(PATHS[p.path], Math.max(0, p.u))
+      dummy.position.set(pos.x, pos.y, pos.z)
+      dummy.scale.setScalar(p.u >= 0 ? p.scale : 0)
       dummy.updateMatrix()
       mesh.setMatrixAt(i, dummy.matrix)
-
-      if (isAlert && effectiveT >= 0.42) {
-        color.set('#f43f5e') // crimson
-      } else if (isCache) {
-        color.set('#10b981') // emerald
-      } else if (isPii) {
-        color.set('#f59e0b') // amber
-      } else {
-        color.set(effectiveT < 0.5 ? '#38bdf8' : '#34d399')
-      }
-      mesh.setColorAt(i, color)
+      mesh.setColorAt(i, p.color)
     }
-
     mesh.instanceMatrix.needsUpdate = true
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true
   })
 
   return (
-    <instancedMesh ref={meshRef} args={[undefined, undefined, PACKET_COUNT]}>
-      <sphereGeometry args={[1, 12, 12]} />
-      <meshStandardMaterial
-        roughness={0.2}
-        metalness={0.3}
-        emissive="#111827"
-        emissiveIntensity={0.6}
-      />
-    </instancedMesh>
-  )
-}
-
-function TopologyScene({ lastEventType }: { lastEventType: EventType | null }) {
-  const curves = useMemo(() => buildCurves(), [])
-  const shieldRef = useRef<THREE.Mesh>(null)
-
-  const shieldColor =
-    lastEventType === 'blocked_injection' || lastEventType === 'rate_limited'
-      ? '#f43f5e'
-      : lastEventType === 'cache_hit'
-        ? '#10b981'
-        : lastEventType === 'pii_redacted'
-          ? '#f59e0b'
-          : '#38bdf8'
-
-  useFrame(({ clock }) => {
-    if (shieldRef.current) {
-      shieldRef.current.rotation.y = clock.getElapsedTime() * 0.45
-      shieldRef.current.rotation.x = Math.sin(clock.getElapsedTime() * 0.3) * 0.15
-    }
-  })
-
-  return (
     <>
-      <color attach="background" args={['#09090B']} />
-      <ambientLight intensity={0.6} />
-      <pointLight position={[0, 4, 4]} intensity={1.8} color={shieldColor} />
-      <pointLight position={[-5, -2, 3]} intensity={1.1} color="#38bdf8" />
-      <pointLight position={[5, 2, -2]} intensity={1.1} color="#10b981" />
-
-      {/* Spline connections */}
-      {curves.map((curve, idx) => (
-        <Line
-          key={idx}
-          points={curve.getPoints(48)}
-          color={shieldColor}
-          lineWidth={1.25}
-          transparent
-          opacity={0.35}
-        />
+      <color attach="background" args={[dark ? '#1a1917' : '#faf9f6']} />
+      <ambientLight intensity={0.7} />
+      <gridHelper args={[16, 32, dark ? '#2a2925' : '#c4c1b5', dark ? '#22211e' : '#e6e4dc']} position={[0, -2.2, 0]} />
+      {curves.map((pts, idx) => (
+        <Line key={idx} points={pts} color={dark ? '#3e3c36' : '#c4c1b5'} lineWidth={1.25} />
       ))}
-
-      {/* Client Voice Ingress Node */}
-      <Float speed={1.6} rotationIntensity={0.2} floatIntensity={0.2}>
-        <group position={CLIENT_POS.toArray()}>
+      {NODES.map((n, idx) => (
+        <group key={n.id} position={[n.pos.x, n.pos.y, n.pos.z]}>
           <mesh>
-            <octahedronGeometry args={[0.52, 0]} />
-            <meshStandardMaterial
-              color="#38bdf8"
-              emissive="#0284c7"
-              emissiveIntensity={0.5}
-              wireframe
-            />
+            <boxGeometry args={[n.radius * 0.85, n.radius * 0.85, n.radius * 0.85]} />
+            <meshStandardMaterial color={idx === 2 ? '#e84400' : dark ? '#a3a196' : '#161614'} wireframe />
           </mesh>
-          <Text
-            position={[0, -0.95, 0]}
-            fontSize={0.22}
-            color="#a1a1aa"
-            anchorX="center"
-          >
-            BOLNA VOICE CLIENT
-          </Text>
+          <Html center position={[0, -n.radius - 0.35, 0]} style={{ pointerEvents: 'none' }}>
+            <div className="whitespace-nowrap font-mono text-[9px] font-medium tracking-wider" style={{ color: dark ? '#a3a196' : '#52514b' }}>
+              {n.label}
+            </div>
+          </Html>
         </group>
-      </Float>
-
-      {/* Central Edge Shield & Semantic Cache Guard */}
-      <group position={SHIELD_POS.toArray()}>
-        <mesh ref={shieldRef}>
-          <icosahedronGeometry args={[0.82, 1]} />
-          <meshStandardMaterial
-            color={shieldColor}
-            emissive={shieldColor}
-            emissiveIntensity={0.45}
-            wireframe
-          />
-        </mesh>
-        <mesh>
-          <sphereGeometry args={[0.42, 24, 24]} />
-          <meshStandardMaterial
-            color={shieldColor}
-            emissive={shieldColor}
-            emissiveIntensity={0.85}
-            roughness={0.2}
-          />
-        </mesh>
-        <Text
-          position={[0, -1.25, 0]}
-          fontSize={0.24}
-          color="#f4f4f5"
-          anchorX="center"
-        >
-          EDGE SHIELD + CACHE
-        </Text>
-      </group>
-
-      {/* Upstream LLM Inference Nodes */}
-      {INFERENCE_NODES.map((pos, idx) => (
-        <Float key={idx} speed={1.4 + idx * 0.2} floatIntensity={0.18}>
-          <group position={pos.toArray()}>
-            <mesh>
-              <boxGeometry args={[0.56, 0.56, 0.56]} />
-              <meshStandardMaterial
-                color="#10b981"
-                emissive="#059669"
-                emissiveIntensity={0.4}
-                wireframe
-              />
-            </mesh>
-            <Text
-              position={[0, -0.68, 0]}
-              fontSize={0.18}
-              color="#a1a1aa"
-              anchorX="center"
-            >
-              {`LLM NODE ${idx + 1}`}
-            </Text>
-          </group>
-        </Float>
       ))}
-
-      <InstancedPackets curves={curves} lastEventType={lastEventType} />
-      <OrbitControls enablePan={false} minDistance={5} maxDistance={14} />
+      <instancedMesh ref={meshRef} args={[undefined, undefined, PACKETS]} frustumCulled={false}>
+        <sphereGeometry args={[1, 8, 8]} />
+        <meshBasicMaterial toneMapped={false} />
+      </instancedMesh>
+      <OrbitControls enablePan={false} minDistance={6} maxDistance={16} />
     </>
   )
 }
 
-export const Scene3D: React.FC<Scene3DProps> = ({ lastEventType }) => {
+interface StageBlock {
+  idx: number
+  code: string
+  title: string
+  sub: string
+  metric: (s: NodeStats) => string
+  activeOn: EventType[]
+}
+
+const STAGES: StageBlock[] = [
+  { idx: 0, code: '01', title: 'VOICE INGRESS', sub: 'BOLNA ASR · EN/HI', metric: (s) => `${s.total} TURNS`, activeOn: ['turn_ok', 'cache_hit', 'blocked_injection', 'pii_redacted', 'rate_limited'] },
+  { idx: 1, code: '02', title: 'TOKEN BUCKET', sub: 'PER-TENANT 429', metric: (s) => `${s.limited} 429s`, activeOn: ['rate_limited'] },
+  { idx: 2, code: '03', title: 'PII + FIREWALL', sub: 'AADHAAR · PAN · UPI', metric: (s) => `${s.blocked} BLK / ${s.pii} PII`, activeOn: ['blocked_injection', 'pii_redacted'] },
+  { idx: 3, code: '04', title: 'SEMANTIC CACHE', sub: 'JACCARD <15ms', metric: (s) => `${s.cached} HITS`, activeOn: ['cache_hit'] },
+  { idx: 4, code: '05', title: 'LLM UPSTREAM', sub: 'ASYNC SSE POOL', metric: () => '3 REPLICAS', activeOn: ['turn_ok', 'pii_redacted'] },
+]
+
+export function Scene3D({ statsRef, lastEvent, theme }: Scene3DProps) {
+  const webglOk = useMemo(() => hasWebGL(), [])
+  const [view, setView] = useState<'schematic' | 'webgl'>('schematic')
+  const stats = statsRef.current
+  const evType = lastEvent?.event_type ?? null
+  const dark = theme === 'dark'
+
+  const stopIdx =
+    evType === 'rate_limited'
+      ? 1
+      : evType === 'blocked_injection'
+        ? 2
+        : evType === 'cache_hit'
+          ? 3
+          : 4
+
+  const sigColor =
+    evType === 'cache_hit'
+      ? 'var(--sig-green)'
+      : evType === 'blocked_injection'
+        ? 'var(--sig-red)'
+        : evType === 'rate_limited'
+          ? 'var(--sig-orange)'
+          : evType === 'pii_redacted'
+            ? 'var(--sig-amber)'
+            : 'var(--ink-1)'
+
   return (
-    <CanvasErrorBoundary>
-      <div className="relative h-full w-full overflow-hidden rounded-xl border border-white/10 bg-[#09090B]">
-        <Canvas camera={{ position: [0, 1.8, 8.6], fov: 45 }} dpr={[1, 2]}>
-          <TopologyScene lastEventType={lastEventType} />
-        </Canvas>
-        <div className="pointer-events-none absolute bottom-3 left-3 flex items-center gap-3 rounded-lg border border-white/10 bg-[#09090B]/80 px-3 py-1.5 font-mono text-[11px] text-zinc-400 backdrop-blur">
-          <span className="flex items-center gap-1.5">
-            <span className="h-2 w-2 rounded-full bg-emerald-400" />
-            Cache Hit (&lt;15ms)
-          </span>
-          <span className="flex items-center gap-1.5">
-            <span className="h-2 w-2 rounded-full bg-rose-500" />
-            Blocked / Drift
-          </span>
-          <span className="flex items-center gap-1.5">
-            <span className="h-2 w-2 rounded-full bg-amber-400" />
-            PII Redacted
-          </span>
+    <div className="sheet flex h-full flex-col overflow-hidden">
+      <div className="flex items-center justify-between border-b border-[var(--rule)] px-3.5 py-2">
+        <div className="flex items-center gap-2">
+          <span className="led" style={{ background: sigColor }} />
+          <span className="micro-label !text-[var(--ink-1)]">Signal-Routing Bus Schematic</span>
+          {lastEvent && (
+            <span className="well px-1.5 py-0.5 font-mono text-[10px] text-[var(--ink-2)]">
+              {lastEvent.event_type.toUpperCase()} · {lastEvent.latency_ms.toFixed(2)} ms
+            </span>
+          )}
+        </div>
+        <div className="well flex items-center gap-0.5 p-0.5 font-mono text-[10px]">
+          <button
+            type="button"
+            onClick={() => setView('schematic')}
+            className={`rounded-sm px-2 py-0.5 transition ${view === 'schematic' ? 'bg-[var(--bg-sheet)] font-semibold text-[var(--ink-1)] shadow-xs' : 'text-[var(--ink-3)] hover:text-[var(--ink-1)]'}`}
+          >
+            SCHEMATIC
+          </button>
+          <button
+            type="button"
+            disabled={!webglOk}
+            title={webglOk ? 'Interactive Three.js InstancedMesh view' : 'WebGL disabled in headless browser'}
+            onClick={() => setView('webgl')}
+            className={`rounded-sm px-2 py-0.5 transition ${view === 'webgl' ? 'bg-[var(--bg-sheet)] font-semibold text-[var(--ink-1)] shadow-xs' : 'text-[var(--ink-3)] hover:text-[var(--ink-1)]'} disabled:cursor-not-allowed disabled:opacity-40`}
+          >
+            3D MESH
+          </button>
         </div>
       </div>
-    </CanvasErrorBoundary>
+
+      <div className="mm-grid relative flex-1 min-h-[195px]">
+        {view === 'webgl' && webglOk ? (
+          <WebGLBoundary onError={() => setView('schematic')}>
+            <Canvas camera={{ position: [0, 2.2, 10.5], fov: 44 }} dpr={[1, 2]}>
+              <WebGLScene lastEvent={lastEvent} dark={dark} />
+            </Canvas>
+          </WebGLBoundary>
+        ) : (
+          <div className="flex h-full flex-col justify-between p-4">
+            {/* Orthogonal PCB Signal Bus */}
+            <svg viewBox="0 0 920 155" className="my-auto w-full overflow-visible">
+              {/* Main forward trace */}
+              <line x1="85" y1="62" x2="835" y2="62" stroke="var(--rule-strong)" strokeWidth="2" />
+              {/* Active travel trace up to stopIdx */}
+              <line
+                x1="85"
+                y1="62"
+                x2={85 + stopIdx * 185}
+                y2="62"
+                stroke={sigColor}
+                strokeWidth="2.5"
+              />
+
+              {/* Cache-hit short-circuit return bus */}
+              <path
+                d="M 640 100 L 640 138 L 85 138 L 85 100"
+                fill="none"
+                stroke={evType === 'cache_hit' ? 'var(--sig-green)' : 'var(--rule)'}
+                strokeWidth={evType === 'cache_hit' ? 2 : 1}
+                strokeDasharray="4 4"
+              />
+              <text x="362" y="133" textAnchor="middle" fill={evType === 'cache_hit' ? 'var(--sig-green)' : 'var(--ink-3)'} fontSize="9.5" fontFamily="IBM Plex Mono, monospace">
+                CACHE SHORT-CIRCUIT RETURN BUS (&lt;15 ms · 0 UPSTREAM CALLS)
+              </text>
+
+              {STAGES.map((st, i) => {
+                const x = 10 + i * 185
+                const reached = i <= stopIdx
+                const isTerminal =
+                  (evType === 'rate_limited' && i === 1) ||
+                  (evType === 'blocked_injection' && i === 2) ||
+                  (evType === 'cache_hit' && i === 3) ||
+                  (evType === 'pii_redacted' && i === 2)
+
+                const stroke = isTerminal ? sigColor : reached ? 'var(--ink-2)' : 'var(--rule)'
+                return (
+                  <g key={st.code} transform={`translate(${x}, 18)`} opacity={reached ? 1 : 0.45}>
+                    <rect
+                      width="156"
+                      height="86"
+                      rx="3"
+                      fill="var(--bg-sheet)"
+                      stroke={stroke}
+                      strokeWidth={isTerminal ? 1.75 : 1}
+                    />
+                    <line x1="0" y1="22" x2="156" y2="22" stroke="var(--rule)" strokeWidth="1" />
+                    <text x="10" y="15" fill="var(--ink-3)" fontSize="9.5" fontFamily="IBM Plex Mono, monospace">
+                      {st.code}
+                    </text>
+                    <circle
+                      cx="143"
+                      cy="11"
+                      r="3.2"
+                      fill={isTerminal ? sigColor : reached ? 'var(--ink-2)' : 'var(--rule-strong)'}
+                    />
+                    <text x="10" y="40" fill="var(--ink-1)" fontSize="11" fontWeight="600" fontFamily="Space Grotesk Variable, sans-serif">
+                      {st.title}
+                    </text>
+                    <text x="10" y="54" fill="var(--ink-3)" fontSize="8.8" fontFamily="IBM Plex Mono, monospace">
+                      {st.sub}
+                    </text>
+                    <text x="10" y="75" fill={isTerminal ? sigColor : 'var(--ink-2)'} fontSize="10.5" fontWeight="600" fontFamily="IBM Plex Mono, monospace">
+                      {st.metric(stats)}
+                    </text>
+                  </g>
+                )
+              })}
+            </svg>
+
+            <div className="flex items-center justify-between border-t border-[var(--rule)] pt-2 font-mono text-[10px] text-[var(--ink-2)]">
+              <span>
+                {evType === 'cache_hit'
+                  ? 'BUS STATUS: SHORT-CIRCUITED AT STAGE 04 (SEMANTIC CACHE HIT)'
+                  : evType === 'blocked_injection'
+                    ? 'BUS STATUS: TERMINATED AT STAGE 03 (INJECTION FIREWALL)'
+                    : evType === 'rate_limited'
+                      ? 'BUS STATUS: THROTTLED AT STAGE 02 (TOKEN BUCKET 429)'
+                      : evType === 'pii_redacted'
+                        ? 'BUS STATUS: MASKED AT STAGE 03 (PII ENTITIES STRIPPED)'
+                        : 'BUS STATUS: STANDBY — PRESS KEYS 1–5 TO TRIGGER SIGNAL'}
+              </span>
+              <span className="text-[var(--ink-3)]">UNIT-01 // AP-SOUTH-1</span>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
   )
 }
