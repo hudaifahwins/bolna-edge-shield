@@ -1,14 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import {
-  ArrowUpRight,
-  Check,
-  Copy,
-  CornerDownLeft,
-  Radio,
-  RotateCcw,
-  ShieldAlert,
-  ShieldCheck,
-} from "lucide-react";
+import { ArrowUpRight, Check, Copy, Play, Radio, RotateCcw, Trash2 } from "lucide-react";
 
 type TurnStatus = "ok" | "cached" | "blocked_injection" | "rate_limited";
 
@@ -66,6 +57,13 @@ interface TelemetrySnapshot {
   recent_events: TelemetryEvent[];
 }
 
+interface CapturedFlow {
+  rawTranscript: string;
+  language: "en-IN" | "hi-IN";
+  transport: "http" | "sse";
+  response: VoiceTurnResponse;
+}
+
 interface Preset {
   id: string;
   label: string;
@@ -96,32 +94,39 @@ const PRESETS: Preset[] = [
   },
   {
     id: "clean",
-    label: "Clean turn",
+    label: "Clean Hinglish",
     language: "hi-IN",
     transcript: "Bhai mera order kal shaam 6 baje tak deliver ho jayega kya?",
   },
 ];
 
-const STATUS_META: Record<TurnStatus, { label: string; dot: string; cls: string }> = {
+const STATUS_STYLE: Record<
+  TurnStatus,
+  { code: string; label: string; strip: string; text: string }
+> = {
   ok: {
-    label: "200 Passed",
-    dot: "bg-emerald-400",
-    cls: "border-emerald-500/25 bg-emerald-500/10 text-emerald-300",
+    code: "200",
+    label: "PASS",
+    strip: "bg-[#42be65]",
+    text: "text-[#42be65]",
   },
   cached: {
-    label: "200 Cache hit",
-    dot: "bg-sky-400",
-    cls: "border-sky-500/25 bg-sky-500/10 text-sky-300",
+    code: "200",
+    label: "CACHE",
+    strip: "bg-[#4589ff]",
+    text: "text-[#78a9ff]",
   },
   blocked_injection: {
-    label: "403 Blocked",
-    dot: "bg-rose-400",
-    cls: "border-rose-500/25 bg-rose-500/10 text-rose-300",
+    code: "403",
+    label: "BLOCK",
+    strip: "bg-[#fa4d56]",
+    text: "text-[#ff8389]",
   },
   rate_limited: {
-    label: "429 Rate limited",
-    dot: "bg-amber-400",
-    cls: "border-amber-500/25 bg-amber-500/10 text-amber-300",
+    code: "429",
+    label: "LIMIT",
+    strip: "bg-[#f1c21b]",
+    text: "text-[#f1c21b]",
   },
 };
 
@@ -135,7 +140,7 @@ const DIFF_LINES: Array<{ num: string; type: "ctx" | "add" | "del" | "meta"; tex
   {
     num: "269",
     type: "del",
-    text: "        # Raw ASR transcript forwarded directly to OpenAI / upstream LLM",
+    text: "        # Raw ASR transcript forwarded directly to upstream OpenAI endpoint",
   },
   { num: "270", type: "del", text: "        payload = self._build_completion_payload(messages)" },
   { num: "269", type: "add", text: "        guard = await self.edge_client.inspect_turn(" },
@@ -168,13 +173,13 @@ const RAW_DIFF_TEXT = DIFF_LINES.map((l) =>
   l.type === "add" ? `+${l.text}` : l.type === "del" ? `-${l.text}` : l.text
 ).join("\n");
 
-function renderSanitizedTokens(text: string) {
+function renderSanitized(text: string) {
   const parts = text.split(/(\[REDACTED_[A-Z0-9_]+\])/g);
   return parts.map((part, idx) =>
     /^\[REDACTED_[A-Z0-9_]+\]$/.test(part) ? (
       <span
         key={idx}
-        className="mx-0.5 inline-flex items-center rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-[12px] font-medium text-amber-300 ring-1 ring-inset ring-amber-500/30"
+        className="bg-[#3b2e04] px-1 py-0.5 font-mono text-[12px] text-[#f1c21b] border-b border-[#f1c21b]"
       >
         {part}
       </span>
@@ -185,7 +190,9 @@ function renderSanitizedTokens(text: string) {
 }
 
 export default function App() {
-  const [activePreset, setActivePreset] = useState(PRESETS[0].id);
+  const [navSection, setNavSection] = useState<"inspector" | "patch" | "benchmarks">("inspector");
+  const [inspectorTab, setInspectorTab] = useState<"diff" | "waterfall" | "json">("diff");
+
   const [transcript, setTranscript] = useState(PRESETS[0].transcript);
   const [language, setLanguage] = useState<"en-IN" | "hi-IN">(PRESETS[0].language);
   const [callId, setCallId] = useState("call-in-9042");
@@ -194,36 +201,39 @@ export default function App() {
 
   const [loading, setLoading] = useState(false);
   const [streaming, setStreaming] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [response, setResponse] = useState<VoiceTurnResponse | null>(null);
   const [streamedText, setStreamedText] = useState("");
-  const [viewMode, setViewMode] = useState<"inspector" | "json">("inspector");
+  const [error, setError] = useState<string | null>(null);
+
+  const [flows, setFlows] = useState<CapturedFlow[]>([]);
+  const [selectedTurnId, setSelectedTurnId] = useState<string | null>(null);
+  const [telemetry, setTelemetry] = useState<TelemetrySnapshot | null>(null);
+  const [apiOnline, setApiOnline] = useState<boolean | null>(null);
+
   const [copiedCurl, setCopiedCurl] = useState(false);
+  const [copiedJson, setCopiedJson] = useState(false);
   const [copiedDiff, setCopiedDiff] = useState(false);
 
-  const [apiOnline, setApiOnline] = useState<boolean | null>(null);
-  const [telemetry, setTelemetry] = useState<TelemetrySnapshot | null>(null);
-  const [history, setHistory] = useState<VoiceTurnResponse[]>([]);
-  const [activeTab, setActiveTab] = useState<"playground" | "diff" | "benchmarks">("playground");
+  const initializedRef = useRef(false);
 
-  const didInitRef = useRef(false);
+  const activeFlow =
+    flows.find((f) => f.response.turn_id === selectedTurnId) ?? flows[0] ?? null;
 
-  async function fetchTelemetry() {
+  async function syncTelemetry() {
     try {
       const res = await fetch("/api/v1/telemetry");
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data: TelemetrySnapshot = await res.json();
-      setTelemetry(data);
+      const snap: TelemetrySnapshot = await res.json();
+      setTelemetry(snap);
       setApiOnline(true);
     } catch {
       setApiOnline(false);
     }
   }
 
-  async function runTurn(customTranscript?: string, customLang?: "en-IN" | "hi-IN") {
-    const text = (customTranscript ?? transcript).trim();
+  async function sendTurn(customTranscript?: string, customLang?: "en-IN" | "hi-IN") {
+    const raw = (customTranscript ?? transcript).trim();
     const lang = customLang ?? language;
-    if (!text) return;
+    if (!raw) return;
 
     setLoading(true);
     setStreaming(false);
@@ -238,37 +248,43 @@ export default function App() {
           call_id: callId,
           tenant_id: tenantId,
           agent_id: agentId,
-          transcript: text,
+          transcript: raw,
           language: lang,
           stream: false,
         }),
       });
       const data: VoiceTurnResponse = await res.json();
-      if (!res.ok && res.status !== 429 && res.status !== 403) {
-        throw new Error(`Request failed with HTTP ${res.status}`);
+      if (!res.ok && res.status !== 403 && res.status !== 429) {
+        throw new Error(`HTTP ${res.status}`);
       }
-      setResponse(data);
-      setHistory((prev) => [data, ...prev].slice(0, 12));
+      const captured: CapturedFlow = {
+        rawTranscript: raw,
+        language: lang,
+        transport: "http",
+        response: data,
+      };
+      setFlows((prev) => [captured, ...prev].slice(0, 30));
+      setSelectedTurnId(data.turn_id);
       setApiOnline(true);
-      void fetchTelemetry();
+      void syncTelemetry();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not reach /api/v1/turns.");
+      setError(err instanceof Error ? err.message : "Failed to reach /api/v1/turns");
       setApiOnline(false);
     } finally {
       setLoading(false);
     }
   }
 
-  async function runStreamTurn() {
-    const text = transcript.trim();
-    if (!text) return;
+  async function sendStreamTurn() {
+    const raw = transcript.trim();
+    if (!raw) return;
 
     setStreaming(true);
     setLoading(false);
     setError(null);
     setStreamedText("");
 
-    const streamBox: { turn: VoiceTurnResponse | null } = { turn: null };
+    const stateRef: { turn: VoiceTurnResponse | null } = { turn: null };
 
     try {
       const res = await fetch("/api/v1/turns/stream", {
@@ -278,17 +294,17 @@ export default function App() {
           call_id: callId,
           tenant_id: tenantId,
           agent_id: agentId,
-          transcript: text,
+          transcript: raw,
           language,
           stream: true,
         }),
       });
-      if (!res.body) throw new Error(`Stream failed with HTTP ${res.status}`);
+      if (!res.body) throw new Error(`HTTP ${res.status}`);
 
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
       let buffer = "";
-      let accText = "";
+      let accumulated = "";
 
       while (true) {
         const { done, value } = await reader.read();
@@ -305,7 +321,7 @@ export default function App() {
           const payload = JSON.parse(dataMatch[1]);
 
           if (evt === "meta") {
-            streamBox.turn = {
+            const initialTurn: VoiceTurnResponse = {
               turn_id: payload.turn_id,
               call_id: callId,
               tenant_id: tenantId,
@@ -317,35 +333,49 @@ export default function App() {
               timing: payload.timing,
               timestamp: new Date().toISOString(),
             };
-            setResponse(streamBox.turn);
+            stateRef.turn = initialTurn;
+            const liveFlow: CapturedFlow = {
+              rawTranscript: raw,
+              language,
+              transport: "sse",
+              response: initialTurn,
+            };
+            setFlows((prev) => [liveFlow, ...prev].slice(0, 30));
+            setSelectedTurnId(initialTurn.turn_id);
           } else if (evt === "chunk") {
-            accText += payload.delta;
-            setStreamedText(accText);
-            if (streamBox.turn) {
-              streamBox.turn = { ...streamBox.turn, response_text: accText };
-              setResponse(streamBox.turn);
+            accumulated += payload.delta;
+            setStreamedText(accumulated);
+            if (stateRef.turn) {
+              const updatedTurn: VoiceTurnResponse = {
+                ...stateRef.turn,
+                response_text: accumulated,
+              };
+              stateRef.turn = updatedTurn;
+              setFlows((prev) =>
+                prev.map((item) =>
+                  item.response.turn_id === updatedTurn.turn_id
+                    ? { ...item, response: updatedTurn }
+                    : item
+                )
+              );
             }
           }
         }
       }
 
-      if (streamBox.turn) {
-        const finalTurn = streamBox.turn;
-        setHistory((prev) => [finalTurn, ...prev].slice(0, 12));
-      }
       setApiOnline(true);
-      void fetchTelemetry();
+      void syncTelemetry();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "SSE stream failed.");
+      setError(err instanceof Error ? err.message : "SSE stream failed");
     } finally {
       setStreaming(false);
     }
   }
 
   useEffect(() => {
-    if (didInitRef.current) return;
-    didInitRef.current = true;
-    void runTurn(PRESETS[0].transcript, PRESETS[0].language);
+    if (initializedRef.current) return;
+    initializedRef.current = true;
+    void sendTurn(PRESETS[0].transcript, PRESETS[0].language);
   }, []);
 
   function copyCurl() {
@@ -360,577 +390,660 @@ export default function App() {
   })}'`;
     void navigator.clipboard.writeText(cmd);
     setCopiedCurl(true);
-    setTimeout(() => setCopiedCurl(false), 1600);
+    setTimeout(() => setCopiedCurl(false), 1500);
+  }
+
+  function copyActiveJson() {
+    if (!activeFlow) return;
+    void navigator.clipboard.writeText(JSON.stringify(activeFlow.response, null, 2));
+    setCopiedJson(true);
+    setTimeout(() => setCopiedJson(false), 1500);
   }
 
   function copyDiff() {
     void navigator.clipboard.writeText(RAW_DIFF_TEXT);
     setCopiedDiff(true);
-    setTimeout(() => setCopiedDiff(false), 1600);
+    setTimeout(() => setCopiedDiff(false), 1500);
   }
 
-  const rawCacheRate = telemetry?.cache_hit_rate ?? 0;
-  const cacheRatePct = rawCacheRate > 1 ? rawCacheRate : rawCacheRate * 100;
+  const activeResp = activeFlow?.response ?? null;
+  const cacheRateDisplay = (telemetry?.cache_hit_rate ?? 0).toFixed(1);
 
-  const isBlocked = response?.status === "blocked_injection";
-  const isCached = response?.status === "cached";
-  const totalMs = Math.max(response?.timing.total_ms ?? 0, 0.01);
-
-  const stages = [
-    {
-      label: "Rate limit",
-      ms: response?.timing.rate_limit_ms ?? 0,
-      color: "bg-zinc-400",
-      skipped: false,
-    },
-    {
-      label: "Security",
-      ms: response?.timing.security_ms ?? 0,
-      color: isBlocked ? "bg-rose-400" : "bg-amber-400",
-      skipped: false,
-    },
-    {
-      label: "Cache",
-      ms: response?.timing.cache_lookup_ms ?? 0,
-      color: "bg-sky-400",
-      skipped: isBlocked,
-    },
-    {
-      label: "Egress",
-      ms: response?.timing.inference_ms ?? 0,
-      color: "bg-emerald-400",
-      skipped: isBlocked || isCached,
-    },
-  ];
+  const waterfallRows = activeResp
+    ? (() => {
+        const t = activeResp.timing;
+        const total = Math.max(t.total_ms, 0.01);
+        const blocked = activeResp.status === "blocked_injection";
+        const cached = activeResp.status === "cached";
+        const r1 = t.rate_limit_ms;
+        const r2 = t.security_ms;
+        const r3 = blocked ? 0 : t.cache_lookup_ms;
+        const r4 = blocked || cached ? 0 : t.inference_ms;
+        return [
+          {
+            stage: "01 Rate limiter",
+            detail: activeResp.status === "rate_limited" ? "Token bucket exceeded" : "Allowed",
+            startPct: 0,
+            widthPct: Math.max((r1 / total) * 100, 1.5),
+            ms: r1,
+            skipped: false,
+            color: "bg-[#8d8d8d]",
+          },
+          {
+            stage: "02 PII & injection scan",
+            detail: blocked
+              ? `Blocked (${activeResp.security.injection_rules_triggered.join(", ") || "rule_match"})`
+              : activeResp.security.pii_redacted
+                ? `Redacted ${activeResp.security.redacted_entities.join(", ")}`
+                : "No violations",
+            startPct: (r1 / total) * 100,
+            widthPct: Math.max((r2 / total) * 100, 1.5),
+            ms: r2,
+            skipped: false,
+            color: blocked ? "bg-[#fa4d56]" : activeResp.security.pii_redacted ? "bg-[#f1c21b]" : "bg-[#42be65]",
+          },
+          {
+            stage: "03 Semantic cache",
+            detail: blocked ? "Bypassed (blocked upstream)" : cached ? "Hit — served locally" : "Miss",
+            startPct: ((r1 + r2) / total) * 100,
+            widthPct: blocked ? 0 : Math.max((r3 / total) * 100, 1.5),
+            ms: r3,
+            skipped: blocked,
+            color: "bg-[#4589ff]",
+          },
+          {
+            stage: "04 Upstream LLM egress",
+            detail: blocked ? "0 tokens billed" : cached ? "Bypassed (cache hit)" : "Sanitized turn forwarded",
+            startPct: ((r1 + r2 + r3) / total) * 100,
+            widthPct: blocked || cached ? 0 : Math.max((r4 / total) * 100, 1.5),
+            ms: r4,
+            skipped: blocked || cached,
+            color: "bg-[#42be65]",
+          },
+        ];
+      })()
+    : [];
 
   return (
-    <div className="min-h-screen bg-[#09090b] text-zinc-100">
-      {/* Top Navigation */}
-      <header className="sticky top-0 z-30 border-b border-white/[0.07] bg-[#09090b]/90 backdrop-blur-md">
-        <div className="mx-auto flex h-14 max-w-5xl items-center justify-between px-6">
-          <div className="flex items-center gap-6">
-            <a
-              href="/"
-              className="flex items-center gap-2 text-[14px] font-medium tracking-[-0.01em] text-zinc-100"
-            >
-              <span className="flex h-5 w-5 items-center justify-center rounded-md bg-zinc-100 text-[11px] font-semibold text-zinc-950">
-                B
-              </span>
-              <span>Bolna Edge Shield</span>
-            </a>
+    <div className="flex min-h-screen flex-col bg-[#161616] text-[#f4f4f4] lg:h-screen lg:overflow-hidden">
+      {/* Carbon UI Shell Masthead (48px) */}
+      <header className="flex h-12 shrink-0 items-center justify-between border-b border-[#393939] bg-[#161616] px-4">
+        <div className="flex h-full items-center">
+          <div className="flex items-center gap-2.5 pr-6">
+            <span className="h-3.5 w-1 bg-[#0f62fe]" />
+            <span className="text-[14px] font-semibold tracking-[0.16px] text-[#f4f4f4]">
+              bolna-edge-shield
+            </span>
+            <span className="hidden font-mono text-[12px] text-[#8d8d8d] md:inline">
+              / bolna/llms/openai_llm.py#L268-L643
+            </span>
+          </div>
 
-            <nav className="flex items-center gap-1">
-              {(
-                [
-                  ["playground", "Playground"],
-                  ["diff", "SDK patch"],
-                  ["benchmarks", "Benchmarks"],
-                ] as const
-              ).map(([key, label]) => (
+          <nav className="flex h-full items-center border-l border-[#393939]">
+            {(
+              [
+                ["inspector", "Traffic inspector"],
+                ["patch", "SDK patch"],
+                ["benchmarks", "Benchmarks"],
+              ] as const
+            ).map(([key, label]) => {
+              const active = navSection === key;
+              return (
                 <button
                   key={key}
                   type="button"
-                  onClick={() => setActiveTab(key)}
-                  className={`rounded-md px-2.5 py-1 text-[13px] transition ${
-                    activeTab === key
-                      ? "bg-white/[0.08] font-medium text-white"
-                      : "text-zinc-400 hover:text-zinc-200"
+                  onClick={() => setNavSection(key)}
+                  className={`relative flex h-full items-center px-4 text-[14px] transition ${
+                    active
+                      ? "bg-[#262626] font-semibold text-[#f4f4f4]"
+                      : "text-[#c6c6c6] hover:bg-[#262626] hover:text-[#f4f4f4]"
                   }`}
                 >
                   {label}
+                  {active && <span className="absolute inset-x-0 bottom-0 h-[2px] bg-[#0f62fe]" />}
                 </button>
-              ))}
-            </nav>
-          </div>
+              );
+            })}
+          </nav>
+        </div>
 
-          <div className="flex items-center gap-4 text-[13px]">
-            <span className="hidden items-center gap-1.5 text-zinc-400 sm:inline-flex">
-              <span
-                className={`h-1.5 w-1.5 rounded-full ${
-                  apiOnline === true
-                    ? "bg-emerald-400"
-                    : apiOnline === false
-                      ? "bg-rose-400"
-                      : "bg-zinc-600"
-                }`}
-              />
-              {apiOnline === false ? "API offline" : "API connected"}
-            </span>
-            <a
-              href="https://github.com/hudaifahwins/bolna-edge-shield"
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-1 text-zinc-300 transition hover:text-white"
-            >
-              GitHub
-              <ArrowUpRight className="h-3.5 w-3.5 text-zinc-500" />
-            </a>
-          </div>
+        <div className="flex items-center gap-4 text-[12px]">
+          <span className="hidden items-center gap-2 font-mono text-[#c6c6c6] sm:inline-flex">
+            <span
+              className={`h-2 w-2 ${
+                apiOnline === true
+                  ? "bg-[#42be65]"
+                  : apiOnline === false
+                    ? "bg-[#fa4d56]"
+                    : "bg-[#6f6f6f]"
+              }`}
+            />
+            {apiOnline === false ? "fastapi unreachable" : "fastapi /api/v1"}
+          </span>
+
+          <a
+            href="https://github.com/hudaifahwins/bolna-edge-shield"
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center gap-1 text-[13px] text-[#78a9ff] hover:underline"
+          >
+            Repository
+            <ArrowUpRight className="h-3.5 w-3.5" />
+          </a>
         </div>
       </header>
 
-      <main className="mx-auto max-w-5xl px-6 py-10">
-        {/* Quiet Intro Header */}
-        <section className="mb-8 flex flex-col gap-3">
-          <h1 className="text-[26px] font-medium tracking-[-0.03em] text-white sm:text-[30px]">
-            Pre-egress voice firewall for Bolna AI
-          </h1>
-          <p className="max-w-2xl text-[14.5px] leading-relaxed text-zinc-400">
-            FastAPI middleware targeting{" "}
-            <code className="rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-[12.5px] text-zinc-200">
-              bolna/llms/openai_llm.py#L268-L643
-            </code>{" "}
-            to redact spoken English and Hinglish PII, block prompt injections before upstream LLM
-            calls, and serve repeated turns from an in-memory semantic cache.
-          </p>
-          <div className="flex flex-wrap items-center gap-x-5 gap-y-1 pt-1 text-[12.5px] text-zinc-500">
-            <span>
-              <strong className="font-mono font-medium text-zinc-200">1,443</strong> req/s sustained
-            </span>
-            <span>
-              <strong className="font-mono font-medium text-zinc-200">6.78 ms</strong> median p50
-            </span>
-            <span>
-              <strong className="font-mono font-medium text-zinc-200">21.71 ms</strong> burst p99
-            </span>
-            <span>
-              <strong className="font-mono font-medium text-emerald-400">0 / 500</strong> PII leaks
-            </span>
-          </div>
-        </section>
+      {/* Main Content Area */}
+      {navSection === "inspector" && (
+        <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
+          {/* LEFT RAIL: Mitmproxy-style Captured Flows List */}
+          <aside className="flex w-full shrink-0 flex-col border-b border-[#393939] bg-[#161616] lg:w-[340px] lg:border-r lg:border-b-0">
+            <div className="flex h-10 shrink-0 items-center justify-between border-b border-[#393939] bg-[#262626] px-4">
+              <span className="text-[12px] font-semibold tracking-[0.32px] text-[#f4f4f4]">
+                Captured voice turns ({flows.length})
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void syncTelemetry()}
+                  title="Sync telemetry"
+                  className="p-1 text-[#c6c6c6] hover:bg-[#393939] hover:text-[#f4f4f4]"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFlows([]);
+                    setSelectedTurnId(null);
+                  }}
+                  title="Clear session list"
+                  className="p-1 text-[#c6c6c6] hover:bg-[#393939] hover:text-[#f4f4f4]"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
 
-        {activeTab === "playground" && (
-          <div className="space-y-8">
-            {/* Primary Cohesive Workbench Surface */}
-            <section className="overflow-hidden rounded-xl border border-white/[0.08] bg-[#111113] shadow-[inset_0_1px_0_0_rgba(255,255,255,0.05)]">
-              {/* Workbench Toolbar */}
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.07] px-5 py-3">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {PRESETS.map((preset) => {
-                    const active = activePreset === preset.id;
-                    return (
-                      <button
-                        key={preset.id}
-                        type="button"
-                        onClick={() => {
-                          setActivePreset(preset.id);
-                          setTranscript(preset.transcript);
-                          setLanguage(preset.language);
-                          void runTurn(preset.transcript, preset.language);
-                        }}
-                        className={`rounded-md px-2.5 py-1 text-[12.5px] transition ${
-                          active
-                            ? "bg-white/[0.11] font-medium text-white"
-                            : "text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-200"
-                        }`}
-                      >
-                        {preset.label}
-                      </button>
-                    );
-                  })}
+            {/* Flow List */}
+            <div className="max-h-60 flex-1 overflow-y-auto divide-y divide-[#262626] lg:max-h-none">
+              {flows.length === 0 ? (
+                <div className="p-4 text-[13px] text-[#8d8d8d]">
+                  No turns captured in this session. Send a turn or pick a preset on the right.
                 </div>
+              ) : (
+                flows.map((flow) => {
+                  const st = STATUS_STYLE[flow.response.status];
+                  const selected = activeFlow?.response.turn_id === flow.response.turn_id;
+                  return (
+                    <button
+                      key={flow.response.turn_id}
+                      type="button"
+                      onClick={() => setSelectedTurnId(flow.response.turn_id)}
+                      className={`relative flex w-full flex-col gap-1 py-2.5 pr-4 pl-4 text-left transition ${
+                        selected ? "bg-[#262626]" : "bg-[#161616] hover:bg-[#212121]"
+                      }`}
+                    >
+                      <span
+                        className={`absolute inset-y-0 left-0 w-[3px] ${
+                          selected ? st.strip : "bg-transparent"
+                        }`}
+                      />
+                      <div className="flex items-center justify-between gap-2 font-mono text-[12px]">
+                        <div className="flex items-center gap-2">
+                          <span className={`font-semibold ${st.text}`}>
+                            {st.code} {st.label}
+                          </span>
+                          <span className="text-[#8d8d8d]">{flow.transport.toUpperCase()}</span>
+                        </div>
+                        <span className="text-[#c6c6c6]">
+                          {flow.response.timing.total_ms.toFixed(2)} ms
+                        </span>
+                      </div>
+                      <div className="truncate font-mono text-[12px] text-[#f4f4f4]">
+                        {flow.rawTranscript}
+                      </div>
+                      <div className="flex items-center justify-between text-[11px] text-[#8d8d8d]">
+                        <span className="font-mono">{flow.response.turn_id.slice(0, 12)}</span>
+                        {flow.response.security.redacted_entities.length > 0 ? (
+                          <span className="font-mono text-[#f1c21b]">
+                            {flow.response.security.redacted_entities.join(", ")}
+                          </span>
+                        ) : (
+                          <span>{flow.language}</span>
+                        )}
+                      </div>
+                    </button>
+                  );
+                })
+              )}
+            </div>
 
-                <div className="flex items-center gap-3">
-                  <span className="hidden font-mono text-[11.5px] text-zinc-500 sm:inline">
-                    POST /api/v1/turns
-                  </span>
-                  <button
-                    type="button"
-                    onClick={copyCurl}
-                    className="inline-flex items-center gap-1.5 rounded-md border border-white/[0.08] bg-white/[0.03] px-2.5 py-1 text-[12px] text-zinc-300 transition hover:border-white/[0.15] hover:text-white"
-                  >
-                    {copiedCurl ? (
-                      <Check className="h-3.5 w-3.5 text-emerald-400" />
-                    ) : (
-                      <Copy className="h-3.5 w-3.5 text-zinc-400" />
-                    )}
-                    {copiedCurl ? "Copied" : "Copy cURL"}
-                  </button>
+            {/* Bottom Session Telemetry Summary Table */}
+            <div className="shrink-0 border-t border-[#393939] bg-[#262626]">
+              <div className="border-b border-[#393939] px-4 py-2 text-[12px] font-semibold tracking-[0.32px] text-[#c6c6c6]">
+                Instance telemetry
+              </div>
+              <div className="grid grid-cols-2 divide-x divide-y divide-[#393939] font-mono text-[12px]">
+                <div className="flex items-center justify-between px-4 py-2">
+                  <span className="font-sans text-[#8d8d8d]">Turns</span>
+                  <span className="text-[#f4f4f4]">{telemetry?.total_turns ?? flows.length}</span>
+                </div>
+                <div className="flex items-center justify-between px-4 py-2">
+                  <span className="font-sans text-[#8d8d8d]">PII scrubbed</span>
+                  <span className="text-[#f1c21b]">{telemetry?.redacted_pii ?? 0}</span>
+                </div>
+                <div className="flex items-center justify-between px-4 py-2">
+                  <span className="font-sans text-[#8d8d8d]">Blocked</span>
+                  <span className="text-[#ff8389]">{telemetry?.blocked_injections ?? 0}</span>
+                </div>
+                <div className="flex items-center justify-between px-4 py-2">
+                  <span className="font-sans text-[#8d8d8d]">Cache hit</span>
+                  <span className="text-[#78a9ff]">{cacheRateDisplay}%</span>
                 </div>
               </div>
+            </div>
+          </aside>
 
-              {/* Split Workspace */}
-              <div className="grid divide-y divide-white/[0.07] lg:grid-cols-12 lg:divide-x lg:divide-y-0">
-                {/* Left: Caller Input */}
-                <div className="flex flex-col p-5 lg:col-span-6">
-                  <div className="mb-2 flex items-center justify-between">
-                    <label
-                      htmlFor="transcript-input"
-                      className="text-[13px] font-medium text-zinc-200"
+          {/* RIGHT WORKSPACE: Injector (Top) + Flow Inspector (Bottom) */}
+          <main className="flex min-h-0 flex-1 flex-col overflow-y-auto bg-[#161616]">
+            {/* TOP ZONE: Turn Injector */}
+            <section className="shrink-0 border-b border-[#393939] bg-[#161616]">
+              {/* Preset Strip */}
+              <div className="flex flex-wrap items-center justify-between border-b border-[#393939] bg-[#262626]">
+                <div className="flex flex-wrap items-center divide-x divide-[#393939]">
+                  <span className="px-4 py-2.5 text-[12px] font-semibold tracking-[0.32px] text-[#c6c6c6]">
+                    Inject turn
+                  </span>
+                  {PRESETS.map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => {
+                        setTranscript(preset.transcript);
+                        setLanguage(preset.language);
+                        void sendTurn(preset.transcript, preset.language);
+                      }}
+                      className="px-3.5 py-2.5 text-[12px] text-[#c6c6c6] transition hover:bg-[#393939] hover:text-[#f4f4f4]"
                     >
-                      Caller transcript
-                    </label>
-                    <span className="font-mono text-[11.5px] text-zinc-500">
-                      {transcript.length} chars
-                    </span>
-                  </div>
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
 
-                  <textarea
-                    id="transcript-input"
-                    rows={5}
-                    value={transcript}
-                    onChange={(e) => setTranscript(e.target.value)}
-                    onKeyDown={(e) => {
-                      if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
-                        e.preventDefault();
-                        void runTurn();
-                      }
-                    }}
-                    placeholder="Caller transcript"
-                    className="w-full flex-1 resize-none rounded-lg border border-white/[0.08] bg-[#09090b] p-3.5 font-mono text-[13px] leading-relaxed text-zinc-100 placeholder-zinc-600 outline-none transition focus:border-white/25"
-                  />
+                <button
+                  type="button"
+                  onClick={copyCurl}
+                  className="flex items-center gap-1.5 border-l border-[#393939] px-4 py-2.5 text-[12px] text-[#c6c6c6] hover:bg-[#393939] hover:text-[#f4f4f4]"
+                >
+                  {copiedCurl ? (
+                    <Check className="h-3.5 w-3.5 text-[#42be65]" />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5" />
+                  )}
+                  {copiedCurl ? "Copied cURL" : "Copy cURL"}
+                </button>
+              </div>
 
-                  <div className="mt-4 grid grid-cols-3 gap-3">
+              {/* Editor & Controls */}
+              <div className="p-4">
+                <div className="mb-1.5 flex items-center justify-between">
+                  <label htmlFor="turn-transcript" className="cds-label">
+                    ASR transcript payload (POST /api/v1/turns)
+                  </label>
+                  <span className="cds-helper font-mono">{transcript.length} chars</span>
+                </div>
+
+                <textarea
+                  id="turn-transcript"
+                  rows={3}
+                  value={transcript}
+                  onChange={(e) => setTranscript(e.target.value)}
+                  onKeyDown={(e) => {
+                    if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+                      e.preventDefault();
+                      void sendTurn();
+                    }
+                  }}
+                  className="cds-field w-full resize-none px-4 py-3 font-mono text-[13px] leading-relaxed"
+                />
+
+                <div className="mt-3 flex flex-wrap items-end justify-between gap-3">
+                  <div className="grid grid-cols-3 gap-3">
                     <div>
-                      <label className="mb-1.5 block text-[12px] text-zinc-400">Language</label>
+                      <label htmlFor="turn-lang" className="cds-label mb-1 block">
+                        Language
+                      </label>
                       <select
+                        id="turn-lang"
                         value={language}
                         onChange={(e) => setLanguage(e.target.value as "en-IN" | "hi-IN")}
-                        className="w-full rounded-md border border-white/[0.08] bg-[#09090b] px-2.5 py-1.5 font-mono text-[12px] text-zinc-200 outline-none focus:border-white/25"
+                        className="cds-field h-9 px-3 font-mono text-[12px]"
                       >
                         <option value="hi-IN">hi-IN</option>
                         <option value="en-IN">en-IN</option>
                       </select>
                     </div>
                     <div>
-                      <label className="mb-1.5 block text-[12px] text-zinc-400">Call ID</label>
+                      <label htmlFor="turn-call" className="cds-label mb-1 block">
+                        Call ID
+                      </label>
                       <input
+                        id="turn-call"
                         value={callId}
                         onChange={(e) => setCallId(e.target.value)}
-                        className="w-full rounded-md border border-white/[0.08] bg-[#09090b] px-2.5 py-1.5 font-mono text-[12px] text-zinc-200 outline-none focus:border-white/25"
+                        className="cds-field h-9 w-32 px-3 font-mono text-[12px]"
                       />
                     </div>
                     <div>
-                      <label className="mb-1.5 block text-[12px] text-zinc-400">Agent</label>
+                      <label htmlFor="turn-agent" className="cds-label mb-1 block">
+                        Agent ID
+                      </label>
                       <input
+                        id="turn-agent"
                         value={agentId}
                         onChange={(e) => setAgentId(e.target.value)}
-                        className="w-full rounded-md border border-white/[0.08] bg-[#09090b] px-2.5 py-1.5 font-mono text-[12px] text-zinc-200 outline-none focus:border-white/25"
+                        className="cds-field h-9 w-36 px-3 font-mono text-[12px]"
                       />
                     </div>
                   </div>
 
-                  <div className="mt-5 flex flex-wrap items-center gap-2.5">
+                  <div className="flex items-center gap-0">
                     <button
                       type="button"
                       disabled={loading || streaming}
-                      onClick={() => void runTurn()}
-                      className="inline-flex items-center gap-2 rounded-lg bg-zinc-100 px-3.5 py-2 text-[13px] font-medium text-zinc-950 transition hover:bg-white disabled:opacity-50"
+                      onClick={() => void sendStreamTurn()}
+                      className="flex h-10 items-center gap-2 bg-[#393939] px-4 text-[14px] text-[#f4f4f4] transition hover:bg-[#4c4c4c] disabled:opacity-50"
                     >
-                      {loading ? "Inspecting..." : "Run turn"}
-                      <span className="inline-flex items-center rounded bg-zinc-950/10 px-1 py-0.5 text-zinc-700">
-                        <CornerDownLeft className="h-3 w-3" />
-                      </span>
-                    </button>
-
-                    <button
-                      type="button"
-                      disabled={loading || streaming}
-                      onClick={() => void runStreamTurn()}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.09] bg-white/[0.03] px-3.5 py-2 text-[13px] font-medium text-zinc-200 transition hover:border-white/[0.18] hover:bg-white/[0.06] disabled:opacity-50"
-                    >
-                      <Radio className={`h-3.5 w-3.5 ${streaming ? "text-emerald-400" : "text-zinc-400"}`} />
+                      <Radio className={`h-3.5 w-3.5 ${streaming ? "text-[#42be65]" : ""}`} />
                       {streaming ? "Streaming..." : "Stream SSE"}
                     </button>
-                  </div>
-
-                  {error && (
-                    <p className="mt-3 rounded-lg border border-rose-500/25 bg-rose-500/10 px-3 py-2 text-[12.5px] text-rose-300">
-                      {error}
-                    </p>
-                  )}
-                </div>
-
-                {/* Right: Inspection Output */}
-                <div className="flex flex-col p-5 lg:col-span-6">
-                  <div className="mb-4 flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2.5">
-                      {response ? (
-                        <>
-                          <span
-                            className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 font-mono text-[11.5px] font-medium ${STATUS_META[response.status].cls}`}
-                          >
-                            <span
-                              className={`h-1.5 w-1.5 rounded-full ${STATUS_META[response.status].dot}`}
-                            />
-                            {STATUS_META[response.status].label}
-                          </span>
-                          <span className="font-mono text-[12px] text-zinc-400">
-                            {response.timing.total_ms.toFixed(2)} ms
-                          </span>
-                        </>
-                      ) : (
-                        <span className="text-[13px] font-medium text-zinc-400">
-                          Inspection result
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="inline-flex rounded-md border border-white/[0.08] bg-[#09090b] p-0.5 text-[12px]">
-                      <button
-                        type="button"
-                        onClick={() => setViewMode("inspector")}
-                        className={`rounded px-2.5 py-0.5 transition ${
-                          viewMode === "inspector"
-                            ? "bg-white/[0.1] font-medium text-white"
-                            : "text-zinc-400 hover:text-zinc-200"
-                        }`}
-                      >
-                        Trace
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setViewMode("json")}
-                        className={`rounded px-2.5 py-0.5 transition ${
-                          viewMode === "json"
-                            ? "bg-white/[0.1] font-medium text-white"
-                            : "text-zinc-400 hover:text-zinc-200"
-                        }`}
-                      >
-                        JSON
-                      </button>
-                    </div>
-                  </div>
-
-                  {!response ? (
-                    <div className="flex flex-1 items-center justify-center rounded-lg border border-dashed border-white/[0.08] bg-[#09090b] p-8 text-[13px] text-zinc-500">
-                      Sending initial test turn...
-                    </div>
-                  ) : viewMode === "json" ? (
-                    <pre className="max-h-80 flex-1 overflow-auto rounded-lg border border-white/[0.08] bg-[#09090b] p-4 font-mono text-[12px] leading-relaxed text-zinc-300">
-                      {JSON.stringify(response, null, 2)}
-                    </pre>
-                  ) : (
-                    <div className="flex flex-1 flex-col space-y-4">
-                      {/* Sanitized Payload */}
-                      <div>
-                        <div className="mb-1.5 flex items-center justify-between">
-                          <span className="text-[12.5px] text-zinc-400">
-                            Sanitized payload forwarded to LLM
-                          </span>
-                          {response.security.redacted_entities.length > 0 && (
-                            <span className="font-mono text-[11.5px] text-amber-300">
-                              {response.security.redacted_entities.join(", ")}
-                            </span>
-                          )}
-                        </div>
-                        <div className="rounded-lg border border-white/[0.08] bg-[#09090b] p-3.5 font-mono text-[12.5px] leading-relaxed text-zinc-200">
-                          {renderSanitizedTokens(response.security.sanitized_transcript)}
-                        </div>
-                      </div>
-
-                      {/* Decision Note */}
-                      <div className="flex items-start gap-2 text-[12.5px]">
-                        {response.security.blocked ? (
-                          <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
-                        ) : (
-                          <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
-                        )}
-                        <div className="text-zinc-300">
-                          {response.security.blocked
-                            ? "Prompt injection blocked locally — zero upstream tokens billed."
-                            : response.cache_hit
-                              ? "Served from semantic cache — upstream LLM call bypassed."
-                              : response.security.pii_redacted
-                                ? "Sensitive entities redacted before upstream egress."
-                                : "Clean transcript cleared for upstream egress."}
-                          {response.security.injection_rules_triggered.length > 0 && (
-                            <span className="ml-1.5 font-mono text-[11.5px] text-rose-300">
-                              ({response.security.injection_rules_triggered.join(", ")})
-                            </span>
-                          )}
-                        </div>
-                      </div>
-
-                      {/* Response */}
-                      <div>
-                        <div className="mb-1.5 flex items-center justify-between text-[12.5px] text-zinc-400">
-                          <span>{streaming ? "Streaming response" : "Gateway response"}</span>
-                          <span className="font-mono text-[11.5px] text-zinc-500">
-                            {response.turn_id.slice(0, 12)}
-                          </span>
-                        </div>
-                        <div className="rounded-lg border border-white/[0.08] bg-[#09090b] p-3.5 text-[13px] leading-relaxed text-zinc-300">
-                          {streaming ? (
-                            <>
-                              {streamedText}
-                              <span className="ml-0.5 inline-block h-3.5 w-1.5 animate-pulse bg-emerald-400 align-middle" />
-                            </>
-                          ) : (
-                            response.response_text
-                          )}
-                        </div>
-                      </div>
-
-                      {/* Compact Stage Timing Breakdown */}
-                      <div className="mt-auto pt-2">
-                        <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-white/[0.06]">
-                          {stages.map((s) =>
-                            s.skipped ? null : (
-                              <div
-                                key={s.label}
-                                style={{ width: `${Math.max((s.ms / totalMs) * 100, 3)}%` }}
-                                className={s.color}
-                                title={`${s.label}: ${s.ms.toFixed(2)} ms`}
-                              />
-                            )
-                          )}
-                        </div>
-                        <div className="mt-2.5 grid grid-cols-4 gap-2">
-                          {stages.map((s) => (
-                            <div key={s.label} className={s.skipped ? "opacity-40" : ""}>
-                              <div className="flex items-center gap-1.5 text-[11.5px] text-zinc-400">
-                                <span className={`h-1.5 w-1.5 rounded-full ${s.color}`} />
-                                <span>{s.label}</span>
-                              </div>
-                              <div className="mt-0.5 font-mono text-[12px] text-zinc-200">
-                                {s.skipped ? "skipped" : `${s.ms.toFixed(2)} ms`}
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              </div>
-            </section>
-
-            {/* Recent Turns Log */}
-            <section>
-              <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-                <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
-                  <h2 className="text-[14px] font-medium text-zinc-100">Recent turns</h2>
-                  <div className="flex flex-wrap items-center gap-4 text-[12.5px] text-zinc-400">
-                    <span>
-                      Total{" "}
-                      <strong className="font-mono font-medium text-zinc-200">
-                        {telemetry?.total_turns ?? history.length}
-                      </strong>
-                    </span>
-                    <span>
-                      PII scrubbed{" "}
-                      <strong className="font-mono font-medium text-amber-300">
-                        {telemetry?.redacted_pii ?? 0}
-                      </strong>
-                    </span>
-                    <span>
-                      Blocked{" "}
-                      <strong className="font-mono font-medium text-rose-300">
-                        {telemetry?.blocked_injections ?? 0}
-                      </strong>
-                    </span>
-                    <span>
-                      Cache hit{" "}
-                      <strong className="font-mono font-medium text-sky-300">
-                        {cacheRatePct.toFixed(1)}%
-                      </strong>
-                    </span>
+                    <button
+                      type="button"
+                      disabled={loading || streaming}
+                      onClick={() => void sendTurn()}
+                      className="flex h-10 items-center gap-2 bg-[#0f62fe] px-5 text-[14px] text-[#ffffff] transition hover:bg-[#0353e9] active:bg-[#002d9c] disabled:opacity-50"
+                    >
+                      <Play className="h-3.5 w-3.5" />
+                      {loading ? "Inspecting..." : "Send turn"}
+                    </button>
                   </div>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => void fetchTelemetry()}
-                  className="inline-flex items-center gap-1.5 text-[12.5px] text-zinc-400 transition hover:text-zinc-100"
-                >
-                  <RotateCcw className="h-3.5 w-3.5" />
-                  Refresh
-                </button>
-              </div>
-
-              <div className="overflow-hidden rounded-xl border border-white/[0.08] bg-[#111113]">
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left text-[13px]">
-                    <thead>
-                      <tr className="border-b border-white/[0.07] text-[12px] text-zinc-400">
-                        <th className="px-4 py-2.5 font-medium">Status</th>
-                        <th className="px-4 py-2.5 font-medium">Turn</th>
-                        <th className="px-4 py-2.5 font-medium">Masked</th>
-                        <th className="px-4 py-2.5 font-medium">Sanitized transcript</th>
-                        <th className="px-4 py-2.5 text-right font-medium">Latency</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-white/[0.05]">
-                      {history.map((item) => {
-                        const selected = response?.turn_id === item.turn_id;
-                        return (
-                          <tr
-                            key={item.turn_id}
-                            onClick={() => setResponse(item)}
-                            className={`cursor-pointer transition ${
-                              selected ? "bg-white/[0.05]" : "hover:bg-white/[0.03]"
-                            }`}
-                          >
-                            <td className="whitespace-nowrap px-4 py-2.5">
-                              <span
-                                className={`inline-flex items-center gap-1.5 rounded border px-1.5 py-0.5 font-mono text-[11px] ${STATUS_META[item.status].cls}`}
-                              >
-                                {STATUS_META[item.status].label}
-                              </span>
-                            </td>
-                            <td className="whitespace-nowrap px-4 py-2.5 font-mono text-[12px] text-zinc-500">
-                              {item.turn_id.slice(0, 12)}
-                            </td>
-                            <td className="whitespace-nowrap px-4 py-2.5 font-mono text-[12px] text-amber-300">
-                              {item.security.redacted_entities.length > 0
-                                ? item.security.redacted_entities.join(", ")
-                                : "—"}
-                            </td>
-                            <td className="max-w-md truncate px-4 py-2.5 font-mono text-[12px] text-zinc-300">
-                              {item.security.sanitized_transcript}
-                            </td>
-                            <td className="whitespace-nowrap px-4 py-2.5 text-right font-mono text-[12px] text-zinc-200">
-                              {item.timing.total_ms.toFixed(2)} ms
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            </section>
-          </div>
-        )}
-
-        {activeTab === "diff" && (
-          <section className="overflow-hidden rounded-xl border border-white/[0.08] bg-[#111113]">
-            <div className="flex items-center justify-between border-b border-white/[0.07] px-5 py-3">
-              <div className="flex items-center gap-2.5 font-mono text-[12.5px]">
-                <span className="text-zinc-200">bolna/llms/openai_llm.py</span>
-                <span className="text-emerald-400">+12</span>
-                <span className="text-rose-400">-2</span>
-              </div>
-              <button
-                type="button"
-                onClick={copyDiff}
-                className="inline-flex items-center gap-1.5 rounded-md border border-white/[0.08] bg-white/[0.03] px-2.5 py-1 text-[12px] text-zinc-300 transition hover:text-white"
-              >
-                {copiedDiff ? (
-                  <Check className="h-3.5 w-3.5 text-emerald-400" />
-                ) : (
-                  <Copy className="h-3.5 w-3.5 text-zinc-400" />
+                {error && (
+                  <div className="mt-3 border-l-[3px] border-[#fa4d56] bg-[#262626] px-4 py-2.5 text-[13px] text-[#ff8389]">
+                    {error}
+                  </div>
                 )}
-                {copiedDiff ? "Copied" : "Copy diff"}
-              </button>
-            </div>
+              </div>
+            </section>
 
-            <div className="overflow-x-auto bg-[#09090b] py-3 font-mono text-[12px] leading-6">
+            {/* BOTTOM ZONE: Selected Flow Inspector */}
+            <section className="flex min-h-0 flex-1 flex-col">
+              {/* Inspector Sub-Tabs */}
+              <div className="flex h-10 shrink-0 items-center justify-between border-b border-[#393939] bg-[#262626]">
+                <div className="flex h-full items-center">
+                  {(
+                    [
+                      ["diff", "Ingress / egress diff"],
+                      ["waterfall", "Timing waterfall"],
+                      ["json", "Raw JSON"],
+                    ] as const
+                  ).map(([key, label]) => {
+                    const active = inspectorTab === key;
+                    return (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() => setInspectorTab(key)}
+                        className={`relative flex h-full items-center px-4 text-[13px] transition ${
+                          active
+                            ? "bg-[#161616] font-semibold text-[#f4f4f4]"
+                            : "text-[#c6c6c6] hover:bg-[#353535]"
+                        }`}
+                      >
+                        {label}
+                        {active && (
+                          <span className="absolute inset-x-0 top-0 h-[2px] bg-[#0f62fe]" />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {activeResp && (
+                  <div className="flex items-center gap-4 px-4 font-mono text-[12px]">
+                    <span className={`font-semibold ${STATUS_STYLE[activeResp.status].text}`}>
+                      {STATUS_STYLE[activeResp.status].code} {STATUS_STYLE[activeResp.status].label}
+                    </span>
+                    <span className="text-[#c6c6c6]">{activeResp.timing.total_ms.toFixed(2)} ms</span>
+                    <span className="hidden text-[#8d8d8d] sm:inline">
+                      {activeResp.turn_id.slice(0, 12)}
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              {/* Inspector Tab Body */}
+              {!activeFlow || !activeResp ? (
+                <div className="flex flex-1 items-center justify-center p-8 text-[13px] text-[#8d8d8d]">
+                  Waiting for initial turn response from /api/v1/turns...
+                </div>
+              ) : inspectorTab === "diff" ? (
+                <div className="flex flex-1 flex-col divide-y divide-[#393939]">
+                  {/* Side-by-Side Raw vs Sanitized */}
+                  <div className="grid divide-y divide-[#393939] md:grid-cols-2 md:divide-x md:divide-y-0">
+                    <div className="p-4">
+                      <div className="mb-2 flex items-center justify-between">
+                        <span className="text-[12px] font-semibold tracking-[0.32px] text-[#c6c6c6]">
+                          Raw ASR ingress
+                        </span>
+                        <span className="font-mono text-[12px] text-[#8d8d8d]">
+                          {activeFlow.language} · {activeResp.call_id}
+                        </span>
+                      </div>
+                      <div className="bg-[#262626] p-3.5 font-mono text-[13px] leading-relaxed text-[#c6c6c6]">
+                        {activeFlow.rawTranscript}
+                      </div>
+                    </div>
+
+                    <div className="p-4">
+                      <div className="mb-2 flex items-center justify-between">
+                        <span className="text-[12px] font-semibold tracking-[0.32px] text-[#f4f4f4]">
+                          Sanitized LLM egress
+                        </span>
+                        <span className="font-mono text-[12px] text-[#f1c21b]">
+                          {activeResp.security.redacted_entities.length > 0
+                            ? activeResp.security.redacted_entities.join(", ")
+                            : "0 entities redacted"}
+                        </span>
+                      </div>
+                      <div className="bg-[#262626] p-3.5 font-mono text-[13px] leading-relaxed text-[#f4f4f4]">
+                        {renderSanitized(activeResp.security.sanitized_transcript)}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Policy Verdict + Gateway Response */}
+                  <div className="grid divide-y divide-[#393939] md:grid-cols-12 md:divide-x md:divide-y-0">
+                    <div className="p-4 md:col-span-5">
+                      <div className="mb-2 text-[12px] font-semibold tracking-[0.32px] text-[#c6c6c6]">
+                        Policy evaluation
+                      </div>
+                      <dl className="divide-y divide-[#262626] text-[13px]">
+                        <div className="flex items-center justify-between py-2">
+                          <dt className="text-[#8d8d8d]">Action</dt>
+                          <dd className={`font-mono font-semibold ${STATUS_STYLE[activeResp.status].text}`}>
+                            {activeResp.status}
+                          </dd>
+                        </div>
+                        <div className="flex items-center justify-between py-2">
+                          <dt className="text-[#8d8d8d]">Upstream LLM called</dt>
+                          <dd className="font-mono text-[#f4f4f4]">
+                            {activeResp.security.blocked || activeResp.cache_hit ? "false (0 tokens)" : "true"}
+                          </dd>
+                        </div>
+                        <div className="flex items-center justify-between py-2">
+                          <dt className="text-[#8d8d8d]">Injection rules</dt>
+                          <dd className="font-mono text-[#ff8389]">
+                            {activeResp.security.injection_rules_triggered.length > 0
+                              ? activeResp.security.injection_rules_triggered.join(", ")
+                              : "none"}
+                          </dd>
+                        </div>
+                        <div className="flex items-center justify-between py-2">
+                          <dt className="text-[#8d8d8d]">Cache lookup</dt>
+                          <dd className="font-mono text-[#78a9ff]">
+                            {activeResp.cache_hit ? "hit" : "miss"}
+                          </dd>
+                        </div>
+                      </dl>
+                    </div>
+
+                    <div className="p-4 md:col-span-7">
+                      <div className="mb-2 flex items-center justify-between">
+                        <span className="text-[12px] font-semibold tracking-[0.32px] text-[#c6c6c6]">
+                          {streaming ? "SSE stream output" : "Gateway response"}
+                        </span>
+                        <span className="font-mono text-[12px] text-[#8d8d8d]">
+                          {activeFlow.transport === "sse" ? "text/event-stream" : "application/json"}
+                        </span>
+                      </div>
+                      <div className="border-l-[3px] border-[#0f62fe] bg-[#262626] p-4 text-[14px] leading-relaxed text-[#f4f4f4]">
+                        {streaming && selectedTurnId === activeResp.turn_id
+                          ? streamedText || "Streaming..."
+                          : activeResp.response_text}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              ) : inspectorTab === "waterfall" ? (
+                <div className="p-5">
+                  <div className="mb-4 flex items-center justify-between">
+                    <span className="text-[13px] font-semibold text-[#f4f4f4]">
+                      Inline middleware waterfall
+                    </span>
+                    <span className="font-mono text-[12px] text-[#c6c6c6]">
+                      Total: {activeResp.timing.total_ms.toFixed(2)} ms
+                    </span>
+                  </div>
+
+                  <div className="border border-[#393939] bg-[#262626]">
+                    <div className="grid grid-cols-12 border-b border-[#393939] px-4 py-2 text-[12px] font-semibold tracking-[0.32px] text-[#c6c6c6]">
+                      <div className="col-span-3">Stage</div>
+                      <div className="col-span-3">Outcome</div>
+                      <div className="col-span-4">Timeline (0 — {activeResp.timing.total_ms.toFixed(2)} ms)</div>
+                      <div className="col-span-2 text-right">Duration</div>
+                    </div>
+
+                    <div className="divide-y divide-[#393939]">
+                      {waterfallRows.map((row) => (
+                        <div
+                          key={row.stage}
+                          className={`grid grid-cols-12 items-center px-4 py-3 text-[13px] ${
+                            row.skipped ? "opacity-50" : ""
+                          }`}
+                        >
+                          <div className="col-span-3 font-medium text-[#f4f4f4]">{row.stage}</div>
+                          <div className="col-span-3 truncate pr-2 font-mono text-[12px] text-[#c6c6c6]">
+                            {row.detail}
+                          </div>
+                          <div className="col-span-4 pr-4">
+                            <div className="relative h-3 w-full bg-[#161616]">
+                              {!row.skipped && (
+                                <div
+                                  style={{
+                                    left: `${Math.min(row.startPct, 97)}%`,
+                                    width: `${Math.min(row.widthPct, 100 - Math.min(row.startPct, 97))}%`,
+                                  }}
+                                  className={`absolute inset-y-0 ${row.color}`}
+                                />
+                              )}
+                            </div>
+                          </div>
+                          <div className="col-span-2 text-right font-mono text-[12px] text-[#f4f4f4]">
+                            {row.skipped ? "—" : `${row.ms.toFixed(2)} ms`}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="flex flex-1 flex-col p-4">
+                  <div className="mb-2 flex items-center justify-between">
+                    <span className="cds-label">VoiceTurnResponse payload</span>
+                    <button
+                      type="button"
+                      onClick={copyActiveJson}
+                      className="flex items-center gap-1.5 bg-[#262626] px-3 py-1.5 text-[12px] text-[#c6c6c6] hover:bg-[#393939] hover:text-[#f4f4f4]"
+                    >
+                      {copiedJson ? (
+                        <Check className="h-3.5 w-3.5 text-[#42be65]" />
+                      ) : (
+                        <Copy className="h-3.5 w-3.5" />
+                      )}
+                      {copiedJson ? "Copied" : "Copy JSON"}
+                    </button>
+                  </div>
+                  <pre className="flex-1 overflow-auto border border-[#393939] bg-[#262626] p-4 font-mono text-[12px] leading-5 text-[#f4f4f4]">
+                    {JSON.stringify(activeResp, null, 2)}
+                  </pre>
+                </div>
+              )}
+            </section>
+          </main>
+        </div>
+      )}
+
+      {navSection === "patch" && (
+        <main className="mx-auto w-full max-w-5xl flex-1 overflow-y-auto p-6">
+          <div className="mb-4 flex items-end justify-between border-b border-[#393939] pb-4">
+            <div>
+              <h1 className="text-[20px] font-normal text-[#f4f4f4]">
+                Integration hook — bolna/llms/openai_llm.py
+              </h1>
+              <p className="mt-1 text-[13px] text-[#c6c6c6]">
+                Intercepts raw ASR turns inside{" "}
+                <code className="bg-[#262626] px-1.5 py-0.5 text-[12px]">
+                  OpenAiLLM.generate_stream()
+                </code>{" "}
+                (lines 268–643) before upstream LLM egress.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={copyDiff}
+              className="flex h-9 items-center gap-2 bg-[#0f62fe] px-4 text-[13px] text-white hover:bg-[#0353e9]"
+            >
+              {copiedDiff ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+              {copiedDiff ? "Copied diff" : "Copy patch"}
+            </button>
+          </div>
+
+          <div className="border border-[#393939] bg-[#262626]">
+            <div className="flex items-center justify-between border-b border-[#393939] px-4 py-2 font-mono text-[12px]">
+              <span className="text-[#f4f4f4]">bolna/llms/openai_llm.py</span>
+              <span className="space-x-3">
+                <span className="text-[#42be65]">+12</span>
+                <span className="text-[#ff8389]">-2</span>
+              </span>
+            </div>
+            <div className="overflow-x-auto bg-[#161616] py-2 font-mono text-[12px] leading-6">
               {DIFF_LINES.map((line, i) => (
                 <div
                   key={i}
                   className={`flex px-4 ${
                     line.type === "add"
-                      ? "bg-emerald-500/10 text-emerald-200"
+                      ? "bg-[#193321] text-[#a7f0ba]"
                       : line.type === "del"
-                        ? "bg-rose-500/10 text-rose-300"
+                        ? "bg-[#3d171a] text-[#ffb3b8]"
                         : line.type === "meta"
-                          ? "bg-sky-500/5 text-sky-300"
-                          : "text-zinc-400"
+                          ? "bg-[#1a2742] text-[#78a9ff]"
+                          : "text-[#c6c6c6]"
                   }`}
                 >
-                  <span className="w-10 shrink-0 select-none pr-4 text-right text-zinc-600">
+                  <span className="w-10 shrink-0 select-none pr-4 text-right text-[#6f6f6f]">
                     {line.num}
                   </span>
                   <span className="w-4 shrink-0 select-none">
@@ -940,52 +1053,88 @@ export default function App() {
                 </div>
               ))}
             </div>
-          </section>
-        )}
+          </div>
+        </main>
+      )}
 
-        {activeTab === "benchmarks" && (
-          <section className="grid gap-6 lg:grid-cols-12">
-            <div className="rounded-xl border border-white/[0.08] bg-[#111113] p-6 lg:col-span-7">
-              <h2 className="text-[16px] font-medium text-white">
-                Concurrency load test (500 turns, 25 workers)
-              </h2>
-              <p className="mt-1.5 text-[13.5px] leading-relaxed text-zinc-400">
-                Measured locally against FastAPI in-memory mode on Linux (Ryzen 7 4700U). Voice-turn
-                budgets typically sit around 150 ms; inline redaction and cache checks take under 5%
-                of p50 budget.
-              </p>
+      {navSection === "benchmarks" && (
+        <main className="mx-auto w-full max-w-5xl flex-1 overflow-y-auto p-6">
+          <div className="mb-6 border-b border-[#393939] pb-4">
+            <h1 className="text-[20px] font-normal text-[#f4f4f4]">
+              Concurrency load benchmark
+            </h1>
+            <p className="mt-1 text-[13px] text-[#c6c6c6]">
+              500 voice turns across 25 async workers against FastAPI in-memory mode (Linux, Ryzen 7
+              4700U).
+            </p>
+          </div>
 
-              <div className="mt-6 space-y-4">
-                {[
-                  { label: "Inline p50 latency", value: "6.78 ms", pct: 4.5, color: "bg-emerald-400" },
-                  { label: "Burst p99 latency", value: "21.71 ms", pct: 14.5, color: "bg-sky-400" },
-                  { label: "Voice-AI turn SLA ceiling", value: "150.00 ms", pct: 100, color: "bg-zinc-700" },
-                ].map((row) => (
-                  <div key={row.label}>
-                    <div className="mb-1.5 flex items-center justify-between text-[13px]">
-                      <span className="text-zinc-400">{row.label}</span>
-                      <span className="font-mono text-zinc-100">{row.value}</span>
+          <div className="border border-[#393939] bg-[#262626]">
+            <table className="w-full text-left text-[13px]">
+              <thead>
+                <tr className="border-b border-[#393939] bg-[#393939] text-[12px] font-semibold tracking-[0.32px] text-[#f4f4f4]">
+                  <th className="px-4 py-3">Metric</th>
+                  <th className="px-4 py-3">Measured</th>
+                  <th className="px-4 py-3">Voice SLA share (150 ms budget)</th>
+                  <th className="px-4 py-3">Notes</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#393939]">
+                <tr>
+                  <td className="px-4 py-3 text-[#f4f4f4]">Sustained throughput</td>
+                  <td className="px-4 py-3 font-mono text-[#f4f4f4]">1,443.18 req/s</td>
+                  <td className="px-4 py-3 font-mono text-[#8d8d8d]">—</td>
+                  <td className="px-4 py-3 text-[#c6c6c6]">25 concurrent workers</td>
+                </tr>
+                <tr>
+                  <td className="px-4 py-3 text-[#f4f4f4]">Median latency (p50)</td>
+                  <td className="px-4 py-3 font-mono text-[#42be65]">6.78 ms</td>
+                  <td className="px-4 py-3">
+                    <div className="flex items-center gap-3">
+                      <div className="h-2 w-32 bg-[#161616]">
+                        <div className="h-full w-[4.5%] bg-[#42be65]" />
+                      </div>
+                      <span className="font-mono text-[12px] text-[#c6c6c6]">4.5%</span>
                     </div>
-                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.06]">
-                      <div style={{ width: `${row.pct}%` }} className={`h-full ${row.color}`} />
+                  </td>
+                  <td className="px-4 py-3 text-[#c6c6c6]">Rate limit + PII + cache check</td>
+                </tr>
+                <tr>
+                  <td className="px-4 py-3 text-[#f4f4f4]">Tail latency (p99)</td>
+                  <td className="px-4 py-3 font-mono text-[#78a9ff]">21.71 ms</td>
+                  <td className="px-4 py-3">
+                    <div className="flex items-center gap-3">
+                      <div className="h-2 w-32 bg-[#161616]">
+                        <div className="h-full w-[14.5%] bg-[#4589ff]" />
+                      </div>
+                      <span className="font-mono text-[12px] text-[#c6c6c6]">14.5%</span>
                     </div>
-                  </div>
-                ))}
-              </div>
+                  </td>
+                  <td className="px-4 py-3 text-[#c6c6c6]">Full burst concurrency</td>
+                </tr>
+                <tr>
+                  <td className="px-4 py-3 text-[#f4f4f4]">PII egress leaks</td>
+                  <td className="px-4 py-3 font-mono text-[#42be65]">0 / 500</td>
+                  <td className="px-4 py-3 font-mono text-[#8d8d8d]">—</td>
+                  <td className="px-4 py-3 text-[#c6c6c6]">Mixed English &amp; Hinglish turns</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div className="mt-6 border border-[#393939] bg-[#262626]">
+            <div className="border-b border-[#393939] px-4 py-2 text-[12px] font-semibold tracking-[0.32px] text-[#c6c6c6]">
+              Reproduce locally
             </div>
-
-            <div className="rounded-xl border border-white/[0.08] bg-[#111113] p-6 lg:col-span-5">
-              <h3 className="text-[14px] font-medium text-white">Reproduce locally</h3>
-              <pre className="mt-3 overflow-x-auto rounded-lg border border-white/[0.08] bg-[#09090b] p-4 font-mono text-[12px] leading-relaxed text-zinc-300">
+            <pre className="overflow-x-auto bg-[#161616] p-4 font-mono text-[12px] leading-6 text-[#c6c6c6]">
 {`git clone https://github.com/hudaifahwins/bolna-edge-shield
 cd bolna-edge-shield/backend
 uvicorn app.main:app --port 8000
 python scripts/benchmark.py --requests 500 --concurrency 25`}
-              </pre>
-            </div>
-          </section>
-        )}
-      </main>
+            </pre>
+          </div>
+        </main>
+      )}
     </div>
   );
 }
