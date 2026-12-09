@@ -466,8 +466,8 @@ export default function App() {
               <span className="text-[15px] font-semibold tracking-tight text-[#141413]">
                 Bolna Edge Shield
               </span>
-              <span className="hidden font-mono text-[10px] uppercase tracking-wider text-[#78756C] xl:inline">
-                ACOUSTIC GATEWAY
+              <span className="hidden font-mono text-[10px] tracking-normal text-[#78756C] xl:inline">
+                voice-turn middleware
               </span>
             </div>
             <span className="hidden items-center gap-1.5 rounded border border-[#D5D0C3] bg-white px-2 py-0.5 font-mono text-[10.5px] font-medium text-[#4A4842] sm:inline-flex">
@@ -476,7 +476,7 @@ export default function App() {
                   connected ? 'bg-[#0C7A4B]' : 'bg-[#E84400]'
                 }`}
               />
-              {connected ? 'LIVE :8000' : 'EDGE GUARD ONLINE'}
+              {connected ? 'LIVE :8000' : 'fastapi live'}
             </span>
           </div>
 
@@ -552,7 +552,7 @@ export default function App() {
               {/* Top Micro-Spec Telemetry Bar */}
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E4E0D5] bg-[#FAF9F5] px-6 py-2 font-mono text-[10.5px] text-[#78756C]">
                 <div className="flex items-center gap-2">
-                  <span className="font-semibold text-[#E84400]">VOICE TURN FIREWALL</span>
+                  <span className="font-semibold text-[#E84400]">bolna/llms/openai_llm.py · lines 268–643</span>
                   <span>·</span>
                   <span>TARGET: bolna/llms/openai_llm.py#L268-L643</span>
                 </div>
@@ -579,7 +579,7 @@ export default function App() {
 
                   <div className="relative z-10 space-y-5 p-6 sm:p-8">
                     <div className="inline-flex items-center gap-2 rounded border border-[#D5D0C3] bg-[#FAF9F5] px-2.5 py-1 font-mono text-[10.5px] font-semibold uppercase tracking-[0.12em] text-[#E84400]">
-                      <span>EN-IN · HI-IN STREAMING</span>
+                      <span>en-IN / hi-IN transcript filter</span>
                     </div>
 
                     <h1 className="text-4xl font-medium leading-[1.03] tracking-[-0.03em] text-[#141413] sm:text-[46px]">
@@ -712,7 +712,7 @@ export default function App() {
                       <div className="mt-3.5 grid grid-cols-1 gap-3 md:grid-cols-2">
                         {/* Raw Caller ASR */}
                         <div className="rounded border border-[#E4E0D5] bg-[#F7F6F2] p-3.5">
-                          <div className="flex items-center justify-between font-mono text-[10px] uppercase tracking-wider text-[#78756C]">
+                          <div className="flex items-center justify-between font-mono text-[10px] tracking-normal text-[#78756C]">
                             <span>Caller Utterance (ASR)</span>
                             <span>RAW IN</span>
                           </div>
@@ -723,7 +723,7 @@ export default function App() {
 
                         {/* Sanitized Egress */}
                         <div className="rounded border border-[#141413]/25 bg-white p-3.5 shadow-2xs">
-                          <div className="flex items-center justify-between font-mono text-[10px] uppercase tracking-wider">
+                          <div className="flex items-center justify-between font-mono text-[10px] tracking-normal">
                             <span
                               className={
                                 activeTurn.security.blocked
@@ -1309,7 +1309,7 @@ export default function App() {
                 <div className="mt-4 overflow-x-auto rounded border border-[#D5D0C3]">
                   <table className="w-full border-collapse text-left text-sm">
                     <thead>
-                      <tr className="border-b border-[#D5D0C3] bg-[#FAF9F5] font-mono text-[10.5px] uppercase tracking-wider text-[#78756C]">
+                      <tr className="border-b border-[#D5D0C3] bg-[#FAF9F5] font-mono text-[10.5px] tracking-normal text-[#78756C]">
                         <th className="px-4 py-3">Dimension</th>
                         <th className="px-4 py-3">Upstream Bolna Default</th>
                         <th className="px-4 py-3">Bolna Edge Shield</th>

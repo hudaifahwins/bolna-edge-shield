@@ -204,3 +204,15 @@ code, pre, .font-mono {
   font-family: 'JetBrains Mono', monospace;
   font-variant-numeric: tabular-nums;
 }
+
+/* Human Engineering Lab-Note Refinement */
+body {
+  background-color: #FAF9F6;
+  color: #18181B;
+  -webkit-font-smoothing: antialiased;
+}
+h1 {
+  font-weight: 600 !important;
+  letter-spacing: -0.035em !important;
+  line-height: 1.08 !important;
+}

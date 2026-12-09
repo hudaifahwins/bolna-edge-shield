@@ -161,7 +161,7 @@ export function SignalSchematic({
               Orthogonal Signal-Routing Schematic
             </div>
             <h2 className="text-lg font-semibold tracking-tight text-[#141413]">
-              5-Stage Inline Voice-Turn Acoustic Pipeline
+              How a voice turn moves through the proxy
             </h2>
           </div>
         </div>
@@ -216,7 +216,7 @@ export function SignalSchematic({
             x="1044"
             y="17"
             textAnchor="end"
-            className="fill-[#78756C] font-mono text-[9.5px] uppercase tracking-wider"
+            className="fill-[#78756C] font-mono text-[9.5px] tracking-normal"
           >
             QUARANTINE RAIL // HTTP 429 RATE DROP &amp; HTTP 403 PROMPT-INJECTION CLAMP (0 TOKENS BILLED)
           </text>
