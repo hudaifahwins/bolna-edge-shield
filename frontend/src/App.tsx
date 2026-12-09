@@ -471,7 +471,7 @@ export default function App() {
         <div className="flex h-full items-center">
           <div className="flex items-center gap-2.5 pr-6">
             <span className="h-3.5 w-1 bg-[#0f62fe]" />
-            <span className="text-[14px] font-semibold tracking-[0.16px] text-[#f4f4f4]">
+            <span className="text-[14px] font-semibold tracking-[-0.015em] text-[#f4f4f4]">
               bolna-edge-shield
             </span>
             <span className="hidden font-mono text-[12px] text-[#8d8d8d] md:inline">
@@ -539,7 +539,7 @@ export default function App() {
           {/* LEFT RAIL: Mitmproxy-style Captured Flows List */}
           <aside className="flex w-full shrink-0 flex-col border-b border-[#393939] bg-[#161616] lg:w-[340px] lg:border-r lg:border-b-0">
             <div className="flex h-10 shrink-0 items-center justify-between border-b border-[#393939] bg-[#262626] px-4">
-              <span className="text-[12px] font-semibold tracking-[0.32px] text-[#f4f4f4]">
+              <span className="text-[12px] font-semibold tracking-[-0.005em] text-[#f4f4f4]">
                 Captured voice turns ({flows.length})
               </span>
               <div className="flex items-center gap-2">
@@ -621,7 +621,7 @@ export default function App() {
 
             {/* Bottom Session Telemetry Summary Table */}
             <div className="shrink-0 border-t border-[#393939] bg-[#262626]">
-              <div className="border-b border-[#393939] px-4 py-2 text-[12px] font-semibold tracking-[0.32px] text-[#c6c6c6]">
+              <div className="border-b border-[#393939] px-4 py-2 text-[12px] font-semibold tracking-[-0.005em] text-[#c6c6c6]">
                 Instance telemetry
               </div>
               <div className="grid grid-cols-2 divide-x divide-y divide-[#393939] font-mono text-[12px]">
@@ -652,7 +652,7 @@ export default function App() {
               {/* Preset Strip */}
               <div className="flex flex-wrap items-center justify-between border-b border-[#393939] bg-[#262626]">
                 <div className="flex flex-wrap items-center divide-x divide-[#393939]">
-                  <span className="px-4 py-2.5 text-[12px] font-semibold tracking-[0.32px] text-[#c6c6c6]">
+                  <span className="px-4 py-2.5 text-[12px] font-semibold tracking-[-0.005em] text-[#c6c6c6]">
                     Inject turn
                   </span>
                   {PRESETS.map((preset) => (
@@ -835,7 +835,7 @@ export default function App() {
                   <div className="grid divide-y divide-[#393939] md:grid-cols-2 md:divide-x md:divide-y-0">
                     <div className="p-4">
                       <div className="mb-2 flex items-center justify-between">
-                        <span className="text-[12px] font-semibold tracking-[0.32px] text-[#c6c6c6]">
+                        <span className="text-[12px] font-semibold tracking-[-0.005em] text-[#c6c6c6]">
                           Raw ASR ingress
                         </span>
                         <span className="font-mono text-[12px] text-[#8d8d8d]">
@@ -849,7 +849,7 @@ export default function App() {
 
                     <div className="p-4">
                       <div className="mb-2 flex items-center justify-between">
-                        <span className="text-[12px] font-semibold tracking-[0.32px] text-[#f4f4f4]">
+                        <span className="text-[12px] font-semibold tracking-[-0.005em] text-[#f4f4f4]">
                           Sanitized LLM egress
                         </span>
                         <span className="font-mono text-[12px] text-[#f1c21b]">
@@ -867,7 +867,7 @@ export default function App() {
                   {/* Policy Verdict + Gateway Response */}
                   <div className="grid divide-y divide-[#393939] md:grid-cols-12 md:divide-x md:divide-y-0">
                     <div className="p-4 md:col-span-5">
-                      <div className="mb-2 text-[12px] font-semibold tracking-[0.32px] text-[#c6c6c6]">
+                      <div className="mb-2 text-[12px] font-semibold tracking-[-0.005em] text-[#c6c6c6]">
                         Policy evaluation
                       </div>
                       <dl className="divide-y divide-[#262626] text-[13px]">
@@ -902,7 +902,7 @@ export default function App() {
 
                     <div className="p-4 md:col-span-7">
                       <div className="mb-2 flex items-center justify-between">
-                        <span className="text-[12px] font-semibold tracking-[0.32px] text-[#c6c6c6]">
+                        <span className="text-[12px] font-semibold tracking-[-0.005em] text-[#c6c6c6]">
                           {streaming ? "SSE stream output" : "Gateway response"}
                         </span>
                         <span className="font-mono text-[12px] text-[#8d8d8d]">
@@ -929,7 +929,7 @@ export default function App() {
                   </div>
 
                   <div className="border border-[#393939] bg-[#262626]">
-                    <div className="grid grid-cols-12 border-b border-[#393939] px-4 py-2 text-[12px] font-semibold tracking-[0.32px] text-[#c6c6c6]">
+                    <div className="grid grid-cols-12 border-b border-[#393939] px-4 py-2 text-[12px] font-semibold tracking-[-0.005em] text-[#c6c6c6]">
                       <div className="col-span-3">Stage</div>
                       <div className="col-span-3">Outcome</div>
                       <div className="col-span-4">Timeline (0 — {activeResp.timing.total_ms.toFixed(2)} ms)</div>
@@ -1072,7 +1072,7 @@ export default function App() {
           <div className="border border-[#393939] bg-[#262626]">
             <table className="w-full text-left text-[13px]">
               <thead>
-                <tr className="border-b border-[#393939] bg-[#393939] text-[12px] font-semibold tracking-[0.32px] text-[#f4f4f4]">
+                <tr className="border-b border-[#393939] bg-[#393939] text-[12px] font-semibold tracking-[-0.005em] text-[#f4f4f4]">
                   <th className="px-4 py-3">Metric</th>
                   <th className="px-4 py-3">Measured</th>
                   <th className="px-4 py-3">Voice SLA share (150 ms budget)</th>
@@ -1123,7 +1123,7 @@ export default function App() {
           </div>
 
           <div className="mt-6 border border-[#393939] bg-[#262626]">
-            <div className="border-b border-[#393939] px-4 py-2 text-[12px] font-semibold tracking-[0.32px] text-[#c6c6c6]">
+            <div className="border-b border-[#393939] px-4 py-2 text-[12px] font-semibold tracking-[-0.005em] text-[#c6c6c6]">
               Reproduce locally
             </div>
             <pre className="overflow-x-auto bg-[#161616] p-4 font-mono text-[12px] leading-6 text-[#c6c6c6]">
