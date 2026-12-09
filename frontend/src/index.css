@@ -1,33 +1,53 @@
+@import "@fontsource/instrument-serif/400.css";
+@import "@fontsource/instrument-serif/400-italic.css";
 @import "@fontsource-variable/space-grotesk";
 @import "@fontsource-variable/jetbrains-mono";
 @import "tailwindcss";
 
 @theme {
-  --font-sans: "Space Grotesk Variable", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-serif: "Instrument Serif", Georgia, serif;
+  --font-sans: "Space Grotesk Variable", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "JetBrains Mono Variable", ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
 :root {
-  color-scheme: dark;
+  color-scheme: light;
 }
 
 html,
 body,
 #root {
   min-height: 100%;
-  background-color: #09090b;
-  color: #fafafa;
+  background-color: #f7f6f2;
+  color: #141413;
   font-family: var(--font-sans);
   font-size: 16px;
   -webkit-font-smoothing: antialiased;
+}
+
+.paper-card {
+  background: #ffffff;
+  border: 1px solid #e6e3da;
+  box-shadow: 0 1px 2px rgba(20, 20, 19, 0.03), 0 12px 32px -16px rgba(20, 20, 19, 0.08);
+}
+
+.redacted-mark {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: #141413;
+  color: #f7f6f2;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 500;
 }
 
 [cmdk-overlay] {
   position: fixed;
   inset: 0;
   z-index: 60;
-  background: rgba(9, 9, 11, 0.72);
-  backdrop-filter: blur(6px);
+  background: rgba(20, 20, 19, 0.35);
+  backdrop-filter: blur(4px);
 }
 
 [cmdk-dialog] {
@@ -35,13 +55,14 @@ body,
   top: 18vh;
   left: 50%;
   z-index: 61;
-  width: min(560px, calc(100vw - 32px));
+  width: min(540px, calc(100vw - 32px));
   transform: translateX(-50%);
   overflow: hidden;
-  border-radius: 16px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  background: #111113;
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.75);
+  border-radius: 14px;
+  border: 1px solid #dedad0;
+  background: #ffffff;
+  color: #141413;
+  box-shadow: 0 24px 64px rgba(20, 20, 19, 0.18);
 }
 
 [cmdk-input] {
@@ -50,14 +71,16 @@ body,
   border: 0;
   outline: none;
   font-size: 15px;
-  color: #fafafa;
+  color: #141413;
 }
 
 [cmdk-group-heading] {
   padding: 10px 12px 6px;
-  font-size: 12px;
-  font-weight: 500;
-  color: #71717a;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #78756c;
 }
 
 [cmdk-item] {
@@ -65,13 +88,13 @@ body,
   align-items: center;
   justify-content: space-between;
   padding: 10px 12px;
-  border-radius: 10px;
+  border-radius: 8px;
   cursor: pointer;
-  color: #d4d4d8;
+  color: #3f3d38;
   font-size: 14px;
 }
 
 [cmdk-item][data-selected="true"] {
-  background: rgba(255, 255, 255, 0.08);
-  color: #ffffff;
+  background: #f2f0e9;
+  color: #141413;
 }
