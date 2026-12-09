@@ -115,7 +115,7 @@ const CUSTOM_PRESETS = [
   },
 ]
 
-const CURL_SNIPPET = `curl -sS -X POST http://127.0.0.1:8000/api/v1/turns \\
+const CURL_SNIPPET = `curl -sS -X POST /api/v1/turns \\
   -H "Content-Type: application/json" \\
   -d '{
     "call_id": "call_in_9821",
@@ -127,7 +127,7 @@ const CURL_SNIPPET = `curl -sS -X POST http://127.0.0.1:8000/api/v1/turns \\
 
 const SDK_SNIPPET = `from sdk.bolna_edge_shield import BolnaEdgeShieldClient
 
-shield = BolnaEdgeShieldClient(base_url="http://127.0.0.1:8000", timeout_s=0.15)
+shield = BolnaEdgeShieldClient(base_url="", timeout_s=0.15)
 
 turn = shield.send_turn(
     call_id="call_in_9821",
