@@ -462,9 +462,12 @@ function Glass({
 
 function ShieldMark() {
   return (
-    <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
-      <path d="M12 2.5L4.5 5.8v5.8c0 4.9 3.2 9.2 7.5 10.4 4.3-1.2 7.5-5.5 7.5-10.4V5.8L12 2.5z" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinejoin="round" />
-      <path d="M9 12.2l2 2 4.2-4.4" fill="none" stroke="var(--bes-accent)" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" aria-hidden="true">
+      <rect x="2.5" y="9" width="2.2" height="6" rx="1.1" fill="currentColor" opacity="0.4" />
+      <rect x="6.7" y="5.5" width="2.2" height="13" rx="1.1" fill="currentColor" opacity="0.9" />
+      <rect x="10.8" y="2.5" width="2.4" height="19" rx="1.2" fill="var(--bes-primary, #295bff)" />
+      <rect x="15.1" y="7" width="2.2" height="10" rx="1.1" fill="currentColor" opacity="0.9" />
+      <rect x="19.3" y="9.5" width="2.2" height="5" rx="1.1" fill="currentColor" opacity="0.4" />
     </svg>
   );
 }
