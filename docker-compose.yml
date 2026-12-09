@@ -1,0 +1,26 @@
+services:
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: bolna
+      POSTGRES_PASSWORD: bolna_edge_password
+      POSTGRES_DB: bolna_edge_shield
+    ports:
+      - "5432:5432"
+
+  backend:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      USE_INMEMORY_FALLBACK: "1"
+      REDIS_URL: "redis://redis:6379/0"
+      DATABASE_URL: "postgresql://bolna:bolna_edge_password@postgres:5432/bolna_edge_shield"
+    depends_on:
+      - redis
+      - postgres
