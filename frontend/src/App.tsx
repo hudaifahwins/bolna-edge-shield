@@ -165,7 +165,7 @@ const SCENES = [
     t: "Scrub Indian PII before egress.",
     d: "Spoken Hinglish and English PAN numbers, UPI handles, and sensitive tokens are replaced with typed placeholders before a single byte leaves your server.",
     chipA: "PAN · UPI · Phone",
-    chipDot: "#f59e0b",
+    chipDot: "#295bff",
     chipB: "0.11 ms scan",
     chipC: "0 PII leaks",
     raw: "Mera PAN ABCDE1234F hai aur UPI rohan.sharma@okhdfcbank pe invoice bhej dena.",
