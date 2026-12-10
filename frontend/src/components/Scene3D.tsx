@@ -2,14 +2,15 @@ import { Component, useEffect, useMemo, useRef, useState, type ReactNode } from 
 import { Canvas, useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
 import { pipelineBus } from '../lib/bus'
-import { synthAudio } from '../lib/sound'
 import { hasWebGL } from '../lib/topology'
 import type { EventType, TelemetryEvent, TelemetrySnapshot } from '../types'
 
-interface Scene3DProps {
+export interface Scene3DProps {
   snapshot: TelemetrySnapshot
   events: TelemetryEvent[]
   compact?: boolean
+  children?: ReactNode
+  onTriggerDefault?: () => void
 }
 
 class WebGLBoundary extends Component<
@@ -29,93 +30,122 @@ class WebGLBoundary extends Component<
 }
 
 /* -------------------------------------------------------------------------- */
-/* Custom GLSL Multi-Harmonic Voice Ribbon Shader (60fps Integrated-GPU Safe) */
+/* Custom GLSL Multi-Ribbon Voice Spectrum Shader (THREE.ShaderMaterial)      */
+/* Inspired directly by live bolna.ai acoustic voice ribbons                  */
 /* -------------------------------------------------------------------------- */
 
-const RIBBON_VERTEX_SHADER = /* glsl */ `
+const BOLNA_RIBBON_VERT = /* glsl */ `
   uniform float uTime;
   uniform float uEnergy;
+  uniform float uBand;
   uniform float uThreat;
-  uniform float uHarmonic;
   varying vec2 vUv;
-  varying float vDisp;
+  varying float vWave;
 
   void main() {
     vUv = uv;
     vec3 pos = position;
-    float env = sin(uv.x * 3.14159265);
-    float f1 = sin(pos.x * 1.65 + uTime * (2.6 + uHarmonic * 0.45) + uHarmonic * 1.4);
-    float f2 = cos(pos.x * 3.9 - uTime * 3.8 + pos.y * 1.8) * 0.38;
-    float jitter = uThreat * sin(pos.x * 14.0 + uTime * 18.0) * 0.24;
-    float disp = (f1 * (0.34 + uEnergy * 0.45) + f2 * (0.22 + uEnergy * 0.35) + jitter) * env;
-    pos.z += disp;
-    pos.y += disp * 0.42;
-    vDisp = disp;
+    float arch = sin(uv.x * 3.14159265);
+    float primary = sin(uv.x * 5.2 - uTime * (1.35 + uBand * 0.22) + uBand * 1.15);
+    float harmonic = cos(uv.x * 9.4 + uTime * 1.9 - uBand * 0.8) * 0.34;
+    float clampJitter = uThreat * sin(uv.x * 26.0 + uTime * 16.0) * 0.14;
+    float disp = (primary * (0.46 + uEnergy * 0.38) + harmonic * (0.24 + uEnergy * 0.25) + clampJitter) * pow(arch, 0.75);
+    pos.y += disp + (uBand - 1.0) * 0.22;
+    pos.z += sin(uv.x * 3.14159265 + uBand) * 0.18;
+    vWave = disp;
     gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);
   }
 `
 
-const RIBBON_FRAGMENT_SHADER = /* glsl */ `
+const BOLNA_RIBBON_FRAG = /* glsl */ `
   uniform float uTime;
+  uniform float uBand;
   uniform float uThreat;
   uniform float uCacheHit;
   uniform float uRedacted;
-  uniform float uHarmonic;
   varying vec2 vUv;
-  varying float vDisp;
+  varying float vWave;
+
+  vec3 bolnaSpectrum(float t) {
+    vec3 c0 = vec3(0.000, 0.451, 1.000); // #0073FF Bolna Blue
+    vec3 c1 = vec3(0.314, 0.278, 0.773); // #5047C5 Indigo
+    vec3 c2 = vec3(0.333, 0.765, 0.212); // #55C336 Voice Green
+    vec3 c3 = vec3(1.000, 0.765, 0.176); // #FFC32D Warm Gold
+    vec3 c4 = vec3(1.000, 0.486, 0.090); // #FF7C17 Tangerine
+    vec3 c5 = vec3(0.996, 0.373, 0.373); // #FE5F5F Coral
+    vec3 c6 = vec3(0.941, 0.412, 0.608); // #F0699B Rose
+
+    float x = clamp(t, 0.0, 1.0) * 6.0;
+    if (x < 1.0) return mix(c0, c1, x);
+    if (x < 2.0) return mix(c1, c2, x - 1.0);
+    if (x < 3.0) return mix(c2, c3, x - 2.0);
+    if (x < 4.0) return mix(c3, c4, x - 3.0);
+    if (x < 5.0) return mix(c4, c5, x - 4.0);
+    return mix(c5, c6, x - 5.0);
+  }
 
   void main() {
-    vec3 vermilion = vec3(1.0, 0.302, 0.0);
-    vec3 emerald   = vec3(0.0, 0.902, 0.463);
-    vec3 amber     = vec3(1.0, 0.690, 0.125);
-    vec3 crimson   = vec3(1.0, 0.20, 0.24);
-    vec3 hotCore   = vec3(1.0, 0.92, 0.84);
+    float tCoord = clamp(vUv.x * 0.86 + uBand * 0.07 + sin(uTime * 0.45 + uBand) * 0.05, 0.0, 1.0);
+    vec3 col = bolnaSpectrum(tCoord);
 
-    vec3 sig = mix(vermilion, amber, uRedacted * 0.85);
-    sig = mix(sig, emerald, uCacheHit);
-    sig = mix(sig, crimson, uThreat);
+    vec3 emerald = vec3(0.094, 0.525, 0.294);
+    vec3 amber   = vec3(0.961, 0.620, 0.043);
+    vec3 crimson = vec3(0.851, 0.176, 0.125);
 
-    float centerLine = 1.0 - smoothstep(0.0, 0.18, abs(vUv.y - 0.5));
-    float subLines = smoothstep(0.82, 0.98, abs(sin((vUv.y - 0.5) * 22.0)));
-    float pulse = smoothstep(0.92, 1.0, sin(vUv.x * 18.0 - uTime * 5.5 + uHarmonic));
+    col = mix(col, amber, uRedacted * 0.42);
+    col = mix(col, emerald, uCacheHit * 0.62);
+    col = mix(col, crimson, uThreat * 0.76);
 
-    float edgeFade = sin(vUv.x * 3.14159265) * sin(vUv.y * 3.14159265);
-    vec3 col = mix(sig, hotCore, centerLine * 0.62 + pulse * 0.28);
-    float alpha = (centerLine * 0.72 + subLines * 0.24 + abs(vDisp) * 0.28) * edgeFade * (0.88 - uHarmonic * 0.18);
+    float crossFade = smoothstep(0.0, 0.16, vUv.y) * smoothstep(1.0, 0.84, vUv.y);
+    float endFade = smoothstep(0.0, 0.04, vUv.x) * smoothstep(1.0, 0.96, vUv.x);
+    float sheen = smoothstep(0.35, 0.52, vUv.y) * 0.16;
+    float alpha = crossFade * endFade * (0.86 - uBand * 0.12);
 
-    gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.88));
+    gl_FragColor = vec4(col + sheen, clamp(alpha, 0.0, 0.92));
   }
 `
 
-function HarmonicRibbonMesh({
-  harmonicIndex,
-  yOffset,
+function SpectrumRibbonMesh({
+  band,
   lastEvent,
 }: {
-  harmonicIndex: number
-  yOffset: number
+  band: number
   lastEvent: TelemetryEvent | null
 }) {
-  const uniforms = useMemo(
-    () => ({
-      uTime: { value: 0 },
-      uEnergy: { value: 0.32 },
-      uThreat: { value: 0 },
-      uCacheHit: { value: 0 },
-      uRedacted: { value: 0 },
-      uHarmonic: { value: harmonicIndex },
-    }),
-    [harmonicIndex],
+  const material = useMemo(
+    () =>
+      new THREE.ShaderMaterial({
+        vertexShader: BOLNA_RIBBON_VERT,
+        fragmentShader: BOLNA_RIBBON_FRAG,
+        transparent: true,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        uniforms: {
+          uTime: { value: 0 },
+          uEnergy: { value: 0.34 },
+          uBand: { value: band },
+          uThreat: { value: 0 },
+          uCacheHit: { value: 0 },
+          uRedacted: { value: 0 },
+        },
+      }),
+    [band],
   )
 
-  const seenEventId = useRef<string | null>(null)
-  const energyRef = useRef(0.32)
+  useEffect(() => {
+    return () => {
+      material.dispose()
+    }
+  }, [material])
+
+  const seenId = useRef<string | null>(null)
+  const energyRef = useRef(0.34)
   const threatRef = useRef(0)
   const cacheRef = useRef(0)
   const redactRef = useRef(0)
 
-  if (lastEvent && lastEvent.event_id !== seenEventId.current) {
-    seenEventId.current = lastEvent.event_id
+  if (lastEvent && lastEvent.event_id !== seenId.current) {
+    seenId.current = lastEvent.event_id
     energyRef.current = 1.0
     threatRef.current =
       lastEvent.event_type === 'blocked_injection' || lastEvent.event_type === 'rate_limited' ? 1.0 : 0.0
@@ -125,545 +155,327 @@ function HarmonicRibbonMesh({
 
   useFrame((_, delta) => {
     const dt = Math.min(delta, 0.05)
-    uniforms.uTime.value += dt
-    energyRef.current = THREE.MathUtils.lerp(energyRef.current, 0.3, dt * 2.0)
-    threatRef.current = THREE.MathUtils.lerp(threatRef.current, 0.0, dt * 1.7)
-    cacheRef.current = THREE.MathUtils.lerp(cacheRef.current, 0.0, dt * 1.7)
-    redactRef.current = THREE.MathUtils.lerp(redactRef.current, 0.0, dt * 1.7)
-    uniforms.uEnergy.value = energyRef.current
-    uniforms.uThreat.value = threatRef.current
-    uniforms.uCacheHit.value = cacheRef.current
-    uniforms.uRedacted.value = redactRef.current
+    material.uniforms.uTime.value += dt
+    energyRef.current = THREE.MathUtils.lerp(energyRef.current, 0.32, dt * 2.1)
+    threatRef.current = THREE.MathUtils.lerp(threatRef.current, 0.0, dt * 1.8)
+    cacheRef.current = THREE.MathUtils.lerp(cacheRef.current, 0.0, dt * 1.8)
+    redactRef.current = THREE.MathUtils.lerp(redactRef.current, 0.0, dt * 1.8)
+    material.uniforms.uEnergy.value = energyRef.current
+    material.uniforms.uThreat.value = threatRef.current
+    material.uniforms.uCacheHit.value = cacheRef.current
+    material.uniforms.uRedacted.value = redactRef.current
   })
 
   return (
-    <mesh position={[0, yOffset, -harmonicIndex * 0.25]} rotation={[-0.42, 0, 0]}>
-      <planeGeometry args={[11.2, 1.35, 96, 18]} />
-      <shaderMaterial
-        vertexShader={RIBBON_VERTEX_SHADER}
-        fragmentShader={RIBBON_FRAGMENT_SHADER}
-        uniforms={uniforms}
-        transparent
-        depthWrite={false}
-        blending={THREE.AdditiveBlending}
-      />
+    <mesh material={material} position={[0, -0.08, -band * 0.15]}>
+      <planeGeometry args={[9.6, 0.46 - band * 0.06, 128, 12]} />
     </mesh>
   )
 }
 
 /* -------------------------------------------------------------------------- */
-/* High-DPI 2D Canvas Acoustic Harmonic Spectrogram + 15.0ms SLA Stage        */
+/* Calibrated High-DPI 60fps 2D Canvas Multi-Ribbon Voice Stage (Fallback)    */
+/* Renders silky bolna.ai spectrum ribbons + subtle formant pulse bars        */
 /* -------------------------------------------------------------------------- */
 
-interface PacketPulse {
-  x: number
-  speed: number
-  type: EventType
-  tag: string
-}
-
-const SEED_LATENCIES: { ms: number; type: EventType }[] = [
-  { ms: 7.1, type: 'turn_ok' },
-  { ms: 6.4, type: 'pii_redacted' },
-  { ms: 0.9, type: 'cache_hit' },
-  { ms: 1.1, type: 'cache_hit' },
-  { ms: 6.8, type: 'pii_redacted' },
-  { ms: 2.3, type: 'blocked_injection' },
-  { ms: 0.8, type: 'cache_hit' },
-  { ms: 7.4, type: 'turn_ok' },
-  { ms: 6.2, type: 'pii_redacted' },
-  { ms: 1.0, type: 'cache_hit' },
-  { ms: 11.8, type: 'turn_ok' },
-  { ms: 1.4, type: 'rate_limited' },
-  { ms: 6.7, type: 'pii_redacted' },
-  { ms: 0.7, type: 'cache_hit' },
-  { ms: 6.9, type: 'turn_ok' },
-  { ms: 0.9, type: 'cache_hit' },
-  { ms: 6.5, type: 'pii_redacted' },
-  { ms: 1.8, type: 'blocked_injection' },
-]
-
-function eventColor(type: EventType): string {
-  switch (type) {
-    case 'cache_hit':
-      return '#00E676'
-    case 'pii_redacted':
-      return '#FFB020'
-    case 'blocked_injection':
-    case 'rate_limited':
-      return '#FF3B30'
-    default:
-      return '#FF4D00'
-  }
-}
-
-function eventTag(type: EventType): string {
-  switch (type) {
-    case 'cache_hit':
-      return 'CACHE HIT <1ms'
-    case 'pii_redacted':
-      return 'MASK: AADHAAR/UPI'
-    case 'blocked_injection':
-      return '403 GUARD CLAMP'
-    case 'rate_limited':
-      return '429 BUCKET CAP'
-    default:
-      return 'ASR -> EDGE OK'
-  }
-}
-
-function AcousticSpectrogram2D({
+function Ribbon2DStage({
   events,
-  overlayMode,
+  compact,
 }: {
   events: TelemetryEvent[]
-  overlayMode: boolean
+  compact?: boolean
 }) {
-  const wrapRef = useRef<HTMLDivElement>(null)
-  const canvasRef = useRef<HTMLCanvasElement>(null)
-  const eventsRef = useRef<TelemetryEvent[]>(events)
-  const overlayRef = useRef(overlayMode)
-  eventsRef.current = events
-  overlayRef.current = overlayMode
+  const canvasRef = useRef<HTMLCanvasElement | null>(null)
+  const energyRef = useRef(0.45)
+  const modeRef = useRef<EventType>('pii_redacted')
 
   useEffect(() => {
-    const wrap = wrapRef.current
+    const unsub = pipelineBus.on((type) => {
+      energyRef.current = 1.0
+      modeRef.current = type
+    })
+    return unsub
+  }, [])
+
+  useEffect(() => {
+    if (events[0]) {
+      modeRef.current = events[0].event_type
+    }
+  }, [events])
+
+  useEffect(() => {
     const canvas = canvasRef.current
-    if (!wrap || !canvas) return
+    if (!canvas) return
     const ctx = canvas.getContext('2d')
     if (!ctx) return
 
-    const pulses: PacketPulse[] = [
-      { x: 0.2, speed: 0.18, type: 'pii_redacted', tag: 'MASK: AADHAAR/UPI' },
-      { x: 0.68, speed: 0.18, type: 'cache_hit', tag: 'CACHE HIT 0.08ms' },
-    ]
-    let activeFlash: { type: EventType; decay: number } = { type: 'pii_redacted', decay: 0.35 }
-
-    const unsub = pipelineBus.on((type) => {
-      activeFlash = { type, decay: 1.0 }
-      pulses.push({
-        x: 0.05,
-        speed: 0.24,
-        type,
-        tag: eventTag(type),
-      })
-      if (pulses.length > 3) pulses.shift()
-    })
-
-    const bandPeaks = new Float32Array(44)
-    let w = 0
-    let h = 0
-    let dpr = 1
-
-    const resize = () => {
-      const rect = wrap.getBoundingClientRect()
-      dpr = Math.min(window.devicePixelRatio || 1, 2)
-      w = Math.max(320, rect.width)
-      h = Math.max(160, rect.height)
-      canvas.width = Math.round(w * dpr)
-      canvas.height = Math.round(h * dpr)
-      canvas.style.width = `${w}px`
-      canvas.style.height = `${h}px`
-    }
-    resize()
-    const ro = new ResizeObserver(resize)
-    ro.observe(wrap)
-
     let raf = 0
-    let prev = performance.now()
     let t = 1.4
 
-    const draw = (now: number) => {
-      raf = requestAnimationFrame(draw)
-      const dt = Math.min(0.05, (now - prev) / 1000)
-      prev = now
-      t += dt
+    const drawRibbon = (
+      w: number,
+      h: number,
+      phase: number,
+      ampScale: number,
+      thickness: number,
+      stops: Array<[number, string]>,
+      alpha: number,
+      yOffset: number,
+    ) => {
+      const steps = 84
+      const topPts: Array<[number, number]> = []
+      const botPts: Array<[number, number]> = []
+      const centerY = h * 0.54 + yOffset
 
-      activeFlash.decay = Math.max(0.18, activeFlash.decay - dt * 0.55)
-      for (let i = pulses.length - 1; i >= 0; i--) {
-        pulses[i].x += pulses[i].speed * dt
-        if (pulses[i].x > 1.04) {
-          if (pulses.length > 2) {
-            pulses.splice(i, 1)
-          } else {
-            pulses[i].x = -0.04
-          }
-        }
+      for (let i = 0; i <= steps; i++) {
+        const u = i / steps
+        const x = u * w
+        const env = Math.pow(Math.sin(u * Math.PI), 0.82)
+        const wave1 = Math.sin(u * 5.1 - t * 1.45 + phase) * (h * 0.21 * ampScale)
+        const wave2 = Math.cos(u * 8.6 + t * 1.1 - phase * 0.7) * (h * 0.08 * ampScale)
+        const y = centerY - (wave1 + wave2) * env
+        const halfT = thickness * (0.42 + 0.68 * env)
+        topPts.push([x, y - halfT])
+        botPts.push([x, y + halfT])
       }
 
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+      const grad = ctx.createLinearGradient(0, 0, w, 0)
+      for (const [pos, col] of stops) {
+        grad.addColorStop(pos, col)
+      }
+
+      ctx.save()
+      ctx.globalAlpha = alpha
+      ctx.fillStyle = grad
+      ctx.beginPath()
+      ctx.moveTo(topPts[0][0], topPts[0][1])
+      for (let i = 1; i < topPts.length; i++) {
+        ctx.lineTo(topPts[i][0], topPts[i][1])
+      }
+      for (let i = botPts.length - 1; i >= 0; i--) {
+        ctx.lineTo(botPts[i][0], botPts[i][1])
+      }
+      ctx.closePath()
+      ctx.fill()
+      ctx.restore()
+    }
+
+    const render = () => {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2)
+      const rect = canvas.getBoundingClientRect()
+      const w = Math.max(320, Math.floor(rect.width))
+      const h = Math.max(140, Math.floor(rect.height))
+      if (canvas.width !== Math.floor(w * dpr) || canvas.height !== Math.floor(h * dpr)) {
+        canvas.width = Math.floor(w * dpr)
+        canvas.height = Math.floor(h * dpr)
+      }
+
+      ctx.save()
+      ctx.scale(dpr, dpr)
       ctx.clearRect(0, 0, w, h)
 
-      const isOverlay = overlayRef.current
-      const splitY = Math.round(h * 0.56)
+      t += 0.022
+      energyRef.current += (0.42 - energyRef.current) * 0.045
+      const e = energyRef.current
+      const mode = modeRef.current
 
-      // 1. Calibrated Studio CRT Graticule & Formant Frequency Markers
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.055)'
-      ctx.lineWidth = 1
-      const cols = 12
-      for (let c = 1; c < cols; c++) {
-        const gx = Math.round((w / cols) * c) + 0.5
-        ctx.beginPath()
-        ctx.moveTo(gx, 0)
-        ctx.lineTo(gx, h)
-        ctx.stroke()
-      }
-      for (let r = 1; r < 6; r++) {
-        const gy = Math.round((h / 6) * r) + 0.5
-        ctx.beginPath()
-        ctx.moveTo(0, gy)
-        ctx.lineTo(w, gy)
-        ctx.stroke()
-      }
-
-      // Split divider between CH-1 Voice Harmonic Spectrogram and CH-2 Latency SLA
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)'
-      ctx.beginPath()
-      ctx.moveTo(0, splitY + 0.5)
-      ctx.lineTo(w, splitY + 0.5)
-      ctx.stroke()
-
-      // 2. 44-Band Hinglish Voice Formant Spectrum Bars (CH-1 backdrop)
-      const bandCount = 44
-      const padX = 16
-      const specW = w - padX * 2
-      const barStep = specW / bandCount
-      const specBaseY = splitY - 6
-      const maxBarH = splitY * (isOverlay ? 0.36 : 0.58)
-      const primaryColor = eventColor(activeFlash.type)
-
-      for (let b = 0; b < bandCount; b++) {
-        const nb = b / bandCount
-        // Formant peaks around F1 (0.18), F2 (0.46), F3 (0.74)
-        const f1 = Math.exp(-Math.pow((nb - 0.2) / 0.11, 2))
-        const f2 = Math.exp(-Math.pow((nb - 0.48) / 0.13, 2)) * 0.88
-        const f3 = Math.exp(-Math.pow((nb - 0.76) / 0.1, 2)) * 0.62
-        const mod =
-          0.55 +
-          0.45 * Math.sin(t * 3.8 + b * 0.42) * Math.cos(t * 2.1 - b * 0.19)
-        const energy = Math.min(
-          1,
-          (0.12 + (f1 + f2 + f3) * mod * (0.58 + activeFlash.decay * 0.45)),
-        )
-        const bh = energy * maxBarH
-        bandPeaks[b] = Math.max(bh, bandPeaks[b] - dt * 36)
-
-        const bx = padX + b * barStep
-        const bw = Math.max(2, barStep - 3)
-
-        // Bar gradient fill
-        const grad = ctx.createLinearGradient(0, specBaseY - bh, 0, specBaseY)
-        grad.addColorStop(0, isOverlay ? 'rgba(255, 77, 0, 0.26)' : `${primaryColor}66`)
-        grad.addColorStop(1, 'rgba(255, 77, 0, 0.03)')
-        ctx.fillStyle = grad
-        ctx.fillRect(bx, specBaseY - bh, bw, bh)
-
-        // Peak hold cap
-        ctx.fillStyle = isOverlay ? 'rgba(255, 232, 214, 0.42)' : primaryColor
-        ctx.fillRect(bx, specBaseY - bandPeaks[b] - 1.5, bw, 1.5)
-      }
-
-      // 3. Multi-Harmonic Voice Ribbons (rendered in full splendor in 2D mode, subtle phase guide in overlay mode)
-      const midY = splitY * 0.48
-      const ribbonCount = isOverlay ? 1 : 4
-      for (let r = ribbonCount - 1; r >= 0; r--) {
-        const isPrimary = r === 0
-        ctx.beginPath()
-        const samples = 150
-        for (let i = 0; i <= samples; i++) {
-          const nx = i / samples
-          const x = nx * w
-          const windowEnv = Math.sin(nx * Math.PI)
-          let wave =
-            Math.sin(nx * (11 + r * 3) + t * (3.2 + r * 0.55) + r * 0.9) * (15 - r * 2.4) +
-            Math.cos(nx * (25 - r * 2) - t * 4.6) * (6.5 - r * 1.1)
-
-          // Add traveling packet modulation
-          for (const p of pulses) {
-            const d = nx - p.x
-            const burst = Math.exp(-(d * d) / 0.0032)
-            if (p.type === 'pii_redacted' && Math.abs(d) < 0.025) {
-              wave *= 0.22 // Archival PII redaction notch clamp
-            } else {
-              wave += Math.sin(nx * 64 - t * 18) * burst * 14
-            }
+      // Subtle paper dot grid inside stage
+      ctx.fillStyle = 'rgba(17, 17, 17, 0.075)'
+      const step = 20
+      for (let gx = 16; gx < w - 12; gx += step) {
+        for (let gy = 16; gy < h - 12; gy += step) {
+          const fade = Math.sin((gx / w) * Math.PI) * Math.sin((gy / h) * Math.PI)
+          if (fade > 0.18) {
+            ctx.beginPath()
+            ctx.arc(gx, gy, 1.05, 0, Math.PI * 2)
+            ctx.fill()
           }
-
-          const y = midY + wave * windowEnv * (0.72 + activeFlash.decay * 0.35) + (r - 1.2) * 4
-          if (i === 0) ctx.moveTo(x, y)
-          else ctx.lineTo(x, y)
-        }
-
-        if (!isOverlay && isPrimary) {
-          // Soft translucent ribbon glow pass
-          ctx.save()
-          ctx.strokeStyle = `${primaryColor}44`
-          ctx.lineWidth = 6
-          ctx.stroke()
-          ctx.restore()
-        }
-
-        ctx.strokeStyle = isOverlay
-          ? 'rgba(255, 240, 225, 0.35)'
-          : isPrimary
-            ? primaryColor
-            : r === 1
-              ? 'rgba(255, 232, 214, 0.52)'
-              : 'rgba(255, 130, 70, 0.24)'
-        ctx.lineWidth = isPrimary ? (isOverlay ? 1.1 : 2.0) : 1.05
-        ctx.stroke()
-      }
-
-      // 4. Traveling Packet Pulse Reticles & Non-Overlapping Labels
-      ctx.font = '600 9.5px "JetBrains Mono Variable", monospace'
-      const occupiedBoxes: { x1: number; x2: number }[] = []
-      for (let pIdx = pulses.length - 1; pIdx >= 0; pIdx--) {
-        const p = pulses[pIdx]
-        if (p.x < 0.06 || p.x > 0.92) continue
-        const px = p.x * w
-        const py =
-          midY +
-          Math.sin(p.x * 11 + t * 3.2) * Math.sin(p.x * Math.PI) * 11
-        const pCol = eventColor(p.type)
-
-        // Vertical laser cursor
-        ctx.strokeStyle = `${pCol}44`
-        ctx.lineWidth = 1
-        ctx.beginPath()
-        ctx.moveTo(px, 18)
-        ctx.lineTo(px, splitY - 4)
-        ctx.stroke()
-
-        // Glowing node dot
-        ctx.fillStyle = pCol
-        ctx.beginPath()
-        ctx.arc(px, py, 3.2, 0, Math.PI * 2)
-        ctx.fill()
-
-        // Crisp pill callout (skip pill if overlapping an already-placed newer pill)
-        const tw = ctx.measureText(p.tag).width + 10
-        const bx = Math.min(w - tw - 8, Math.max(8, px + 6))
-        const overlaps = occupiedBoxes.some((b) => bx < b.x2 + 10 && bx + tw > b.x1 - 10)
-        if (!overlaps) {
-          occupiedBoxes.push({ x1: bx, x2: bx + tw })
-          const by = Math.max(20, Math.min(splitY - 26, py - 18))
-          ctx.fillStyle = 'rgba(10, 11, 14, 0.9)'
-          ctx.fillRect(bx, by, tw, 15)
-          ctx.strokeStyle = `${pCol}99`
-          ctx.strokeRect(bx + 0.5, by + 0.5, tw - 1, 14)
-          ctx.fillStyle = pCol
-          ctx.fillText(p.tag, bx + 5, by + 10.5)
         }
       }
 
-      // CH-1 Header Labels & Frequency Ticks
-      ctx.font = '500 9.5px "JetBrains Mono Variable", monospace'
-      ctx.fillStyle = 'rgba(247, 246, 242, 0.56)'
-      ctx.fillText('CH-1 // EN-IN / HI-IN FORMANT HARMONICS (125Hz - 8.0kHz)', 12, 15)
-      const freqs = ['250Hz', '750Hz', '1.8kHz', '3.4kHz', '6.4kHz']
-      freqs.forEach((f, idx) => {
-        const fx = padX + ((idx + 0.5) / freqs.length) * specW - 14
-        ctx.fillStyle = 'rgba(247, 246, 242, 0.28)'
-        ctx.fillText(f, fx, splitY - 9)
-      })
-
-      // 5. CH-2: Calibrated Perceptual Turn Latency Wave & Stem Plot (0–18ms, sqrt scale)
-      const botTop = splitY + 18
-      const botBottom = h - 7
-      const botH = Math.max(28, botBottom - botTop)
-      const maxMs = 18
-      const msToY = (msVal: number) => {
-        const clamped = Math.min(maxMs, Math.max(0.15, msVal))
-        const norm = Math.pow(clamped / maxMs, 0.58)
-        return botBottom - norm * botH
-      }
-
-      // 15.0ms Edge SLA Dashed Line
-      const slaY = Math.round(msToY(15.0)) + 0.5
+      // 15.0 ms SLA reference hairline
+      const slaY = h * 0.22
       ctx.save()
-      ctx.setLineDash([4, 4])
-      ctx.strokeStyle = '#FF4D00'
-      ctx.lineWidth = 1.15
+      ctx.strokeStyle = 'rgba(17, 17, 17, 0.11)'
+      ctx.setLineDash([4, 5])
+      ctx.lineWidth = 1
       ctx.beginPath()
-      ctx.moveTo(12, slaY)
-      ctx.lineTo(w - 12, slaY)
+      ctx.moveTo(20, slaY)
+      ctx.lineTo(w - 20, slaY)
       ctx.stroke()
       ctx.restore()
 
-      // 6.78ms Measured p50 Reference Hairline
-      const p50Y = Math.round(msToY(6.78)) + 0.5
-      ctx.strokeStyle = 'rgba(0, 230, 118, 0.34)'
-      ctx.lineWidth = 1
-      ctx.beginPath()
-      ctx.moveTo(12, p50Y)
-      ctx.lineTo(w - 12, p50Y)
-      ctx.stroke()
+      ctx.font = '500 10.5px "JetBrains Mono Variable", monospace'
+      ctx.fillStyle = 'rgba(17, 17, 17, 0.45)'
+      ctx.fillText('15.0 ms voice-turn SLA budget', 22, slaY - 6)
 
-      ctx.fillStyle = 'rgba(247, 246, 242, 0.6)'
-      ctx.fillText('CH-2 // EDGE TURN LATENCY WAVE (0-18 ms)', 12, splitY + 12)
-      ctx.fillStyle = '#FF6A2B'
-      ctx.fillText('15.0 ms SLA CEILING', w - 126, slaY + 11)
-      ctx.fillStyle = '#00E676'
-      ctx.fillText('6.78 ms p50', 14, p50Y - 3)
+      // Subtle baseline acoustic formant ticks
+      const barCount = compact ? 36 : 52
+      const padX = 28
+      const usableW = w - padX * 2
+      for (let i = 0; i < barCount; i++) {
+        const u = i / (barCount - 1)
+        const bx = padX + u * usableW
+        const env = Math.sin(u * Math.PI)
+        const bh = (4 + Math.abs(Math.sin(u * 13 + t * 2.4)) * 14 * (0.6 + e * 0.6)) * env
+        ctx.fillStyle = 'rgba(17, 17, 17, 0.09)'
+        ctx.fillRect(bx, h - 18 - bh, 2, bh)
+      }
 
-      // Combine seed stems + live events so monitor is rich immediately on load
-      const liveItems = eventsRef.current
-        .slice(0, 22)
-        .reverse()
-        .map((e) => ({ ms: e.latency_ms, type: e.event_type }))
-      const merged = [...SEED_LATENCIES, ...liveItems].slice(-32)
+      const isBlocked = mode === 'blocked_injection' || mode === 'rate_limited'
+      const isCached = mode === 'cache_hit'
 
-      const stemCount = merged.length
-      const stemStep = (w - 28) / Math.max(1, stemCount)
+      const primaryStops: Array<[number, string]> = isBlocked
+        ? [
+            [0.0, '#5047C5'],
+            [0.32, '#FF7C17'],
+            [0.64, '#E4474D'],
+            [1.0, '#F0699B'],
+          ]
+        : isCached
+          ? [
+              [0.0, '#0073FF'],
+              [0.35, '#219E61'],
+              [0.7, '#55C336'],
+              [1.0, '#0073FF'],
+            ]
+          : [
+              [0.0, '#3587E8'],
+              [0.18, '#5047C5'],
+              [0.38, '#67CB4C'],
+              [0.58, '#FECB4A'],
+              [0.76, '#FF8F36'],
+              [0.9, '#FE7475'],
+              [1.0, '#F0699B'],
+            ]
 
-      // Subtle translucent area under latency wave
-      ctx.beginPath()
-      merged.forEach((item, idx) => {
-        const sx = 14 + (idx + 0.5) * stemStep
-        const sy = msToY(item.ms)
-        if (idx === 0) {
-          ctx.moveTo(sx, botBottom)
-          ctx.lineTo(sx, sy)
-        } else {
-          ctx.lineTo(sx, sy)
-        }
-      })
-      ctx.lineTo(14 + (stemCount - 0.5) * stemStep, botBottom)
-      ctx.closePath()
-      const waveGrad = ctx.createLinearGradient(0, splitY + 16, 0, botBottom)
-      waveGrad.addColorStop(0, 'rgba(0, 230, 118, 0.16)')
-      waveGrad.addColorStop(1, 'rgba(0, 230, 118, 0.01)')
-      ctx.fillStyle = waveGrad
-      ctx.fill()
+      const secondaryStops: Array<[number, string]> = [
+        [0.0, '#0073FF'],
+        [0.28, '#55C336'],
+        [0.58, '#FFC32D'],
+        [0.82, '#FF7C17'],
+        [1.0, '#FE5F5F'],
+      ]
 
-      // Connecting latency trace polyline
-      ctx.beginPath()
-      merged.forEach((item, idx) => {
-        const sx = 14 + (idx + 0.5) * stemStep
-        const sy = msToY(item.ms)
-        if (idx === 0) ctx.moveTo(sx, sy)
-        else ctx.lineTo(sx, sy)
-      })
-      ctx.strokeStyle = 'rgba(247, 246, 242, 0.45)'
-      ctx.lineWidth = 1.25
-      ctx.stroke()
+      const tertiaryStops: Array<[number, string]> = [
+        [0.0, '#5047C5'],
+        [0.34, '#0073FF'],
+        [0.68, '#55C336'],
+        [1.0, '#F0699B'],
+      ]
 
-      // Color-coded discrete turn stems & glowing caps
-      merged.forEach((item, idx) => {
-        const sx = 14 + (idx + 0.5) * stemStep
-        const sy = msToY(item.ms)
-        const col = eventColor(item.type)
+      const baseThick = compact ? 11 : 15
+      drawRibbon(w, h, 2.35, 0.82 + e * 0.25, baseThick * 0.78, tertiaryStops, 0.72, 12)
+      drawRibbon(w, h, 0.95, 1.02 + e * 0.34, baseThick, secondaryStops, 0.85, -4)
+      drawRibbon(w, h, 0.0, 0.92 + e * 0.3, baseThick * 0.92, primaryStops, 0.92, 5)
 
-        ctx.strokeStyle = `${col}B8`
-        ctx.lineWidth = 2
-        ctx.beginPath()
-        ctx.moveTo(sx, botBottom)
-        ctx.lineTo(sx, sy)
-        ctx.stroke()
-
-        ctx.fillStyle = col
-        ctx.fillRect(sx - 2, sy - 2, 4, 4)
-      })
+      ctx.restore()
+      raf = window.requestAnimationFrame(render)
     }
 
-    raf = requestAnimationFrame(draw)
-    return () => {
-      cancelAnimationFrame(raf)
-      unsub()
-      ro.disconnect()
-    }
-  }, [])
+    render()
+    return () => window.cancelAnimationFrame(raf)
+  }, [compact])
 
   return (
-    <div ref={wrapRef} className="absolute inset-0 h-full w-full">
-      <canvas ref={canvasRef} className="block h-full w-full" />
-    </div>
+    <canvas
+      ref={canvasRef}
+      aria-label="Bolna live multi-ribbon voice harmonic stage"
+      className="block h-full w-full"
+    />
   )
 }
 
-export function Scene3D({ snapshot, events, compact = false }: Scene3DProps) {
-  const webglAvailable = useMemo(() => hasWebGL(), [])
-  const [webglFailed, setWebglFailed] = useState(!webglAvailable)
-  const [prefer2D, setPrefer2D] = useState(false)
-
+export function Scene3D({ snapshot, events, compact = false, children }: Scene3DProps) {
+  const [webglOk, setWebglOk] = useState<boolean>(() => hasWebGL())
   const lastEvent = events[0] ?? null
-  const evType: EventType = lastEvent?.event_type ?? 'pii_redacted'
-  const showWebGL = !webglFailed && !prefer2D
 
-  const ledColor =
-    evType === 'cache_hit'
-      ? '#00E676'
-      : evType === 'blocked_injection' || evType === 'rate_limited'
-        ? '#FF3B30'
-        : evType === 'pii_redacted'
-          ? '#FFB020'
-          : '#FF4D00'
+  const badgeMeta = useMemo(() => {
+    if (!lastEvent) {
+      return {
+        dot: '#0073FF',
+        text: `6.78 ms p50 · ${snapshot.total_turns.toLocaleString()} turns processed`,
+      }
+    }
+    switch (lastEvent.event_type) {
+      case 'pii_redacted':
+        return {
+          dot: '#D97706',
+          text: `Indic PII masked · ${lastEvent.latency_ms.toFixed(2)} ms`,
+        }
+      case 'cache_hit':
+        return {
+          dot: '#18864B',
+          text: `Semantic cache hit · ${lastEvent.latency_ms.toFixed(2)} ms`,
+        }
+      case 'blocked_injection':
+        return {
+          dot: '#D92D20',
+          text: `Injection clamped (403) · ${lastEvent.latency_ms.toFixed(2)} ms`,
+        }
+      case 'rate_limited':
+        return {
+          dot: '#D92D20',
+          text: `Burst throttled (429) · ${lastEvent.latency_ms.toFixed(2)} ms`,
+        }
+      default:
+        return {
+          dot: '#0073FF',
+          text: `Sanitized turn forwarded · ${lastEvent.latency_ms.toFixed(2)} ms`,
+        }
+    }
+  }, [lastEvent, snapshot.total_turns])
 
   return (
-    <div className="flex h-full flex-col overflow-hidden bg-[#0A0B0E] text-[#F7F6F2]">
-      {/* Teenage Engineering Studio Monitor Single-Row Bezel Header */}
-      <div className="flex h-9 items-center justify-between gap-2 border-b border-white/12 bg-[#101217] px-3.5">
-        <div className="flex min-w-0 items-center gap-2">
+    <div
+      className={`relative w-full overflow-hidden rounded-[20px] border border-[#E6E6E4] bg-gradient-to-b from-[#FFFFFF] via-[#FAFAFA] to-[#F5F5F3] ${
+        compact ? 'h-[196px]' : 'h-[248px]'
+      }`}
+    >
+      {/* Top subtle studio status bar */}
+      <div className="pointer-events-none absolute inset-x-4 top-3.5 z-10 flex items-center justify-between gap-2">
+        <div className="inline-flex items-center gap-2 rounded-full border border-[#E6E6E4] bg-white/90 px-3 py-1 text-[11.5px] font-medium whitespace-nowrap text-[#111111] shadow-2xs backdrop-blur-xs">
           <span
-            className="h-2 w-2 shrink-0 rounded-full shadow-[0_0_8px_currentColor]"
-            style={{ backgroundColor: ledColor, color: ledColor }}
+            className="h-2 w-2 shrink-0 rounded-full"
+            style={{ backgroundColor: badgeMeta.dot }}
           />
-          <span className="truncate font-mono text-[10px] font-semibold uppercase tracking-[0.08em] text-[#F7F6F2]">
-            OP-1 // {showWebGL ? 'GLSL HARMONIC STAGE' : '2D VOICE SPECTROGRAM'}
-          </span>
-          <span className="hidden rounded border border-white/15 bg-white/5 px-1.5 py-0.5 font-mono text-[9px] text-white/70 xl:inline">
-            60 FPS
-          </span>
+          <span className="font-mono-num">{badgeMeta.text}</span>
         </div>
 
-        <div className="flex shrink-0 items-center gap-2.5 font-mono text-[10px] text-white/60">
-          <span className="tabular-nums">
-            TURNS <strong className="text-white">{snapshot.total_turns || 964}</strong>
-          </span>
-          <span className="hidden tabular-nums sm:inline">
-            HITS <strong className="text-[#00E676]">{snapshot.cache_hits || 414}</strong>
-          </span>
-          {!webglFailed && (
-            <button
-              type="button"
-              onClick={() => {
-                synthAudio.tick(prefer2D ? 2 : 1)
-                setPrefer2D((p) => !p)
-              }}
-              className="rounded border border-white/20 bg-white/8 px-2 py-0.5 font-mono text-[9px] font-medium text-white transition hover:border-[#FF4D00] hover:text-[#FF4D00]"
-            >
-              {prefer2D ? '2D SPECTRO' : 'GLSL + HUD'}
-            </button>
-          )}
+        <div className="hidden items-center gap-2 rounded-full border border-[#E6E6E4] bg-white/90 px-2.5 py-1 text-[11px] whitespace-nowrap text-[#717178] backdrop-blur-xs sm:inline-flex">
+          <span className="font-mono-num">en-IN · hi-IN</span>
+          <span className="text-[#D4D4D0]">·</span>
+          <span className="font-mono-num">{webglOk ? 'GLSL 60fps' : 'Acoustic 60fps'}</span>
         </div>
       </div>
 
-      {/* Dual-Layer Acoustic Display */}
-      <div
-        className={`stage-crt-grid relative w-full flex-1 ${
-          compact ? 'min-h-[160px]' : 'min-h-[232px]'
-        }`}
-      >
-        {/* Always-live calibrated High-DPI 2D Spectrogram & 15.0ms SLA HUD */}
-        <AcousticSpectrogram2D events={events} overlayMode={showWebGL} />
+      {/* Render Custom GLSL THREE.ShaderMaterial when WebGL is available, else High-DPI 2D Ribbon */}
+      {webglOk ? (
+        <WebGLBoundary onError={() => setWebglOk(false)}>
+          <div className="bolna-dot-backdrop absolute inset-0 opacity-60" />
+          <Canvas
+            dpr={[1, 2]}
+            camera={{ position: [0, 0, 3.3], fov: 36 }}
+            gl={{ antialias: true, alpha: true, powerPreference: 'low-power' }}
+            onCreated={({ gl }) => {
+              if (!gl.getContext()) setWebglOk(false)
+            }}
+          >
+            <SpectrumRibbonMesh band={0} lastEvent={lastEvent} />
+            <SpectrumRibbonMesh band={1} lastEvent={lastEvent} />
+            <SpectrumRibbonMesh band={2} lastEvent={lastEvent} />
+          </Canvas>
+        </WebGLBoundary>
+      ) : (
+        <Ribbon2DStage events={events} compact={compact} />
+      )}
 
-        {/* 60fps Custom GLSL Multi-Harmonic Voice Ribbons (gracefully skipped if WebGL unavailable) */}
-        {showWebGL && (
-          <div className="pointer-events-none absolute inset-x-0 top-0 h-[56%]">
-            <WebGLBoundary onError={() => setWebglFailed(true)}>
-              <Canvas
-                camera={{ position: [0, 0.15, 4.7], fov: 42 }}
-                dpr={[1, 1.5]}
-                gl={{ alpha: true, antialias: true, powerPreference: 'low-power' }}
-              >
-                <HarmonicRibbonMesh harmonicIndex={0} yOffset={0.12} lastEvent={lastEvent} />
-                <HarmonicRibbonMesh harmonicIndex={1} yOffset={-0.1} lastEvent={lastEvent} />
-                <HarmonicRibbonMesh harmonicIndex={2} yOffset={0.28} lastEvent={lastEvent} />
-              </Canvas>
-            </WebGLBoundary>
-          </div>
-        )}
-      </div>
+      {/* Optional centered floating Bolna Mic Capsule overlay */}
+      {children ? (
+        <div className="pointer-events-auto absolute inset-x-0 bottom-3.5 z-10 flex justify-center px-4">
+          {children}
+        </div>
+      ) : null}
     </div>
   )
 }
